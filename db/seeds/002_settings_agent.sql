@@ -35,6 +35,6 @@ SELECT t.id,
        'PLACEHOLDER: replaced by prompts/balloonsbuzz-agent.md in Phase 4.',
        'Sure! Connecting you with our team now 😊 Someone will reply here shortly.',
        'Thanks for messaging BalloonsBuzz 🎈 Our team is offline right now. We''ll get back to you first thing!',
-       '{"language":"en","currency_symbol":"₹"}'::jsonb
+       ('{"language":"en","currency_symbol":"₹"}'::jsonb || '{"require_event_date": true, "lost_keywords": ["not interested anymore", "not interested any more", "no longer interested", "i am not interested", "im not interested", "we are not interested", "already booked", "booked somewhere else", "booked elsewhere", "got it done"], "do_not_message_keywords": ["dont message", "do not message", "dont text", "do not text", "stop messaging", "dont contact", "do not contact", "dont disturb", "do not disturb"]}'::jsonb)
 FROM tenants t WHERE t.slug = 'balloonsbuzz'
 ON CONFLICT (tenant_id) DO NOTHING;

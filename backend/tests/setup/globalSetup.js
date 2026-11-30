@@ -26,6 +26,8 @@ module.exports = async () => {
   // The bot stays off unless a test turns it on, so suites that simulate customers
   // never reach a model. Agent tests point it at the mock LLM (LLM_MOCK_PORT).
   await client.query(`UPDATE ai_agent_config SET is_enabled = false`);
+  // Most agent scenarios start mid-conversation; the date-first rule has its own test.
+  await client.query(`UPDATE ai_agent_config SET settings = settings || '{"require_event_date": false}'::jsonb`);
   await client.end();
 
   Object.assign(process.env, {

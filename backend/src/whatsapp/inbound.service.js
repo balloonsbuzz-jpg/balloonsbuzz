@@ -9,6 +9,7 @@ const { handleEcho, handleContactsSync, handleHistory, clearAddressBookMark } = 
 const bus = require('../realtime/bus');
 const { switchMode, matchesHandoverKeyword } = require('../conversations/handover.service');
 const { scheduleAiReply, cancelFollowupsOnReply } = require('../agent/jobs');
+const { maybeKeywordLost } = require('../agent/leads');
 
 const COEXISTENCE = { echo: handleEcho, contacts_sync: handleContactsSync, history: handleHistory };
 const STATUS_RANK = { queued: 0, sending: 1, sent: 2, delivered: 3, read: 4 };
@@ -120,6 +121,9 @@ async function handleInboundMessage(ev) {
   let handedOver = false;
   if (['text', 'button', 'interactive'].includes(n.message_type)) {
     handedOver = await maybeKeywordHandover(route.tenantId, stored.conversationId, n.body);
+    // "I am not interested anymore" closes the enquiry; "please don't message" also silences the bot.
+    const lost = handedOver ? null : await maybeKeywordLost(route.tenantId, stored.conversationId, n.body);
+    if (lost?.kind === 'do_not_message') return;
   }
   // The AI answers after a short pause (several quick messages are answered together).
   // The job re-checks bot mode, so a takeover in the meantime silences it.

@@ -7,6 +7,8 @@ const str = (max = 200) => z.string().trim().min(1).max(max);
 const money = z.coerce.number().min(0).max(10_000_000);
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
 
+const DATE_NOT_FIXED = { type: 'boolean', description: 'Only when the customer said the event date is not fixed yet' };
+
 const TOOLS = {
   get_pricing: {
     schema: z.object({
@@ -15,6 +17,7 @@ const TOOLS = {
       theme: str(60).optional(),
       occasion: str(60).optional(),
       addons: z.array(z.object({ package_key: str(60), quantity: z.coerce.number().int().min(1).max(1000).default(1) })).max(5).optional(),
+      date_not_fixed: z.boolean().optional(),
     }).refine((a) => a.package_key || a.photo_id, 'Give package_key or photo_id'),
     parameters: {
       type: 'object',
@@ -24,6 +27,7 @@ const TOOLS = {
         theme: { type: 'string' },
         occasion: { type: 'string' },
         addons: { type: 'array', items: { type: 'object', properties: { package_key: { type: 'string' }, quantity: { type: 'integer', minimum: 1 } }, required: ['package_key'] } },
+        date_not_fixed: DATE_NOT_FIXED,
       },
     },
   },
@@ -32,6 +36,7 @@ const TOOLS = {
       occasion: str(60).optional(), theme: str(60).optional(), package_key: str(60).optional(),
       budget_min: money.optional(), budget_max: money.optional(), style: str(30).optional(),
       count: z.coerce.number().int().min(1).max(5).optional(),
+      date_not_fixed: z.boolean().optional(),
     }),
     parameters: {
       type: 'object',
@@ -39,6 +44,7 @@ const TOOLS = {
         occasion: { type: 'string' }, theme: { type: 'string' }, package_key: { type: 'string' },
         budget_min: { type: 'number' }, budget_max: { type: 'number' }, style: { type: 'string' },
         count: { type: 'integer', minimum: 1, maximum: 5 },
+        date_not_fixed: DATE_NOT_FIXED,
       },
     },
   },
@@ -95,17 +101,6 @@ const TOOLS = {
         occasion: { type: 'string' }, theme: { type: 'string' }, event_date: { type: 'string', format: 'date' }, event_time: { type: 'string' },
         venue_address: { type: 'string' }, budget_min: { type: 'number' }, budget_max: { type: 'number' }, notes: { type: 'string' },
       },
-    },
-  },
-  mark_lead_lost: {
-    schema: z.object({ reason: z.enum(['booked_elsewhere', 'not_interested']), details: str(300).optional() }),
-    parameters: {
-      type: 'object',
-      properties: {
-        reason: { type: 'string', enum: ['booked_elsewhere', 'not_interested'], description: 'booked_elsewhere: got it done or booked somewhere else. not_interested: does not want it any more.' },
-        details: { type: 'string', description: 'What the customer said, in a few words' },
-      },
-      required: ['reason'],
     },
   },
   schedule_followup: {

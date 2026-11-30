@@ -300,13 +300,6 @@ async function updateLead(a, ctx) {
   let pastDate = null;
   if (a.event_date && a.event_date < today) { pastDate = a.event_date; a = { ...a }; delete a.event_date; }
   const l = await leads.update(ctx.tenantId, ctx.conversationId, a);
-  if (a.event_date === today) {
-    await leads.markLost(ctx.tenantId, ctx.conversationId, 'Event is today (same day)');
-    return {
-      saved: Object.keys(a),
-      lead_closed: 'The event is today: we do not take same-day orders here. Say sorry kindly, that we need the order at least a day before, and invite them for their next celebration. Do not send photos or prices. Only if they insist, call handover_to_human.',
-    };
-  }
   return {
     saved: Object.keys(a),
     ...(pastDate ? { error: `${pastDate} is in the past (today is ${today}). Check the year, or ask the customer for the date again.` } : {}),
@@ -314,24 +307,21 @@ async function updateLead(a, ctx) {
   };
 }
 
-const LOST_LABEL = { booked_elsewhere: 'Booked elsewhere', not_interested: 'Not interested' };
-
-async function markLeadLost(a, ctx) {
-  await leads.markLost(ctx.tenantId, ctx.conversationId, `${LOST_LABEL[a.reason]}${a.details ? `: ${a.details}` : ''}`);
-  return {
-    closed: true,
-    instruction: 'Reply once, warmly and briefly: thank them, no pressure, no discount offers, and say they can message any time for their next celebration. Do not schedule a follow-up.',
-  };
-}
-
-// The date is asked first. Photos and prices still work (never block a customer), but remind the model.
+// The event date is asked first: no photos or prices before it (AI Agent → Behaviour can turn this
+// off), unless the customer said the date is not fixed yet. Direct calls without an agent config
+// (scripts, tests) are not gated.
 const ASK_DATE = 'The event date is not known yet: ask for it in this reply (the date comes first).';
+const NEED_DATE = 'Ask for the event date first: photos and prices come after it. Save it with update_lead. '
+  + 'Only if the customer says the date is not fixed yet, call this again with date_not_fixed: true.';
 function dateFirst(fn) {
-  return async (a, ctx) => {
-    const result = await fn(a, ctx);
-    if (!result || result.error) return result;
+  return async ({ date_not_fixed: notFixed, ...a }, ctx) => {
     const lead = await leads.get(ctx.conversationId);
-    return lead?.event_date ? result : { ...result, ask_date: ASK_DATE };
+    const required = ctx.cfg ? leads.rules(ctx.cfg.settings || {}).requireEventDate : false;
+    if (required && !lead?.event_date && !notFixed) return { error: NEED_DATE };
+    const result = await fn(a, ctx);
+    if (!result || result.error || lead?.event_date || notFixed) return result;
+    const after = await leads.get(ctx.conversationId);
+    return after?.event_date ? result : { ...result, ask_date: ASK_DATE };
   };
 }
 
@@ -374,7 +364,6 @@ const HANDLERS = {
   handover_to_human: handover,
   request_location: requestLocation,
   update_lead: updateLead,
-  mark_lead_lost: markLeadLost,
   schedule_followup: scheduleFollowup,
 };
 

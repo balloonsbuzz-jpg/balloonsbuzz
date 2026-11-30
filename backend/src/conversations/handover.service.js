@@ -103,10 +103,14 @@ async function canBotReply(conversationId) {
 }
 
 /** Case-insensitive whole-word/phrase match against the configured handover keywords. */
+// Same normalisation for the text and the keyword: lower case, apostrophes dropped ("don't" = "dont"),
+// other punctuation as spaces. Whole words only, so "Don’t message!!" matches "dont message".
+const normaliseWords = (s) => String(s).toLowerCase().replace(/[’']/g, '').replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+
 function matchesHandoverKeyword(text, keywords = []) {
   if (!text) return null;
-  const t = ` ${String(text).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ')} `;
-  return keywords.find((k) => k && t.includes(` ${String(k).toLowerCase().trim()} `)) || null;
+  const t = ` ${normaliseWords(text)} `;
+  return keywords.find((k) => k && normaliseWords(k) && t.includes(` ${normaliseWords(k)} `)) || null;
 }
 
 module.exports = { switchMode, switchModeTx, autoResumeJob, canBotReply, matchesHandoverKeyword };

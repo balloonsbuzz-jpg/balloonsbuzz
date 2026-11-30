@@ -3,7 +3,7 @@ const { query, withTx } = require('../db/pool');
 const gallery = require('../gallery/gallery.service');
 
 // What the agent qualifies before quoting a final price, in the order it asks: the date comes
-// first (a same-day or past date ends the enquiry). The guest count is not asked.
+// first. The guest count is not asked.
 const QUALIFY_FIELDS = ['event_date', 'occasion', 'theme', 'venue', 'budget'];
 const OPEN_STATUSES = ['new', 'qualifying', 'quoted', 'negotiating', 'stale'];
 
@@ -99,13 +99,13 @@ async function markLost(tenantId, conversationId, reason) {
 }
 
 /**
- * Open enquiries whose event day has come without a booking are lost (runs every minute).
- * Booked ones are already 'won'.
+ * Open enquiries whose event date has passed without a booking are lost (runs every minute;
+ * the event day itself still counts as open). Booked ones are already 'won'.
  */
 async function closeDueLeads({ tenantId = null, today = todayIST() } = {}) {
   const { rows } = await query(
-    `UPDATE leads SET status = 'lost', lost_reason = CASE WHEN event_date = $2::date THEN 'Event day reached without booking' ELSE 'Event date passed' END
-      WHERE status = ANY($3::text[]) AND deleted_at IS NULL AND event_date <= $2::date AND ($1::uuid IS NULL OR tenant_id = $1)
+    `UPDATE leads SET status = 'lost', lost_reason = 'Event date passed'
+      WHERE status = ANY($3::text[]) AND deleted_at IS NULL AND event_date < $2::date AND ($1::uuid IS NULL OR tenant_id = $1)
       RETURNING id, conversation_id`, [tenantId, today, OPEN_STATUSES]);
   const convs = rows.map((r) => r.conversation_id).filter(Boolean);
   if (convs.length) {
@@ -116,4 +116,48 @@ async function closeDueLeads({ tenantId = null, today = todayIST() } = {}) {
   return rows.length;
 }
 
-module.exports = { getOrCreate, get, update, missingFields, markLost, closeDueLeads, todayIST, QUALIFY_FIELDS };
+// Phrases that close an enquiry (AI Agent → Behaviour; these are the defaults). "Do not message"
+// phrases also take the customer off broadcasts, and the bot stays quiet.
+const DEFAULT_LOST_KEYWORDS = [
+  'not interested anymore', 'not interested any more', 'no longer interested', 'i am not interested', 'im not interested',
+  'we are not interested', 'already booked', 'booked somewhere else', 'booked elsewhere', 'got it done',
+];
+const DEFAULT_DO_NOT_MESSAGE_KEYWORDS = [
+  'dont message', 'do not message', 'dont text', 'do not text', 'stop messaging', 'dont contact', 'do not contact',
+  'dont disturb', 'do not disturb',
+];
+
+/** Effective enquiry rules from ai_agent_config.settings. */
+function rules(settings = {}) {
+  return {
+    requireEventDate: settings.require_event_date !== false,
+    lostKeywords: Array.isArray(settings.lost_keywords) ? settings.lost_keywords : DEFAULT_LOST_KEYWORDS,
+    doNotMessageKeywords: Array.isArray(settings.do_not_message_keywords) ? settings.do_not_message_keywords : DEFAULT_DO_NOT_MESSAGE_KEYWORDS,
+  };
+}
+
+/**
+ * The customer's message closes the enquiry ("I am not interested anymore", "please don't message").
+ * @returns {Promise<null|{kind:'not_interested'|'do_not_message', keyword:string}>}
+ */
+async function maybeKeywordLost(tenantId, conversationId, text) {
+  if (!text) return null;
+  const { matchesHandoverKeyword: match } = require('../conversations/handover.service');
+  const { rows: [cfg] } = await query(`SELECT settings FROM ai_agent_config WHERE tenant_id = $1`, [tenantId]);
+  const r = rules(cfg?.settings || {});
+  const dnm = match(text, r.doNotMessageKeywords);
+  const keyword = dnm || match(text, r.lostKeywords);
+  if (!keyword) return null;
+  await markLost(tenantId, conversationId, `Customer said "${keyword}"`);
+  if (dnm) {
+    await query(
+      `UPDATE contacts SET opted_in = false, opted_out_at = COALESCE(opted_out_at, now())
+        WHERE id = (SELECT contact_id FROM conversations WHERE id = $1)`, [conversationId]);
+  }
+  return { kind: dnm ? 'do_not_message' : 'not_interested', keyword };
+}
+
+module.exports = {
+  getOrCreate, get, update, missingFields, markLost, closeDueLeads, maybeKeywordLost, rules, todayIST,
+  QUALIFY_FIELDS, DEFAULT_LOST_KEYWORDS, DEFAULT_DO_NOT_MESSAGE_KEYWORDS,
+};

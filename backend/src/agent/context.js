@@ -136,12 +136,17 @@ async function contextBlock({ tenantId, conversationId, now = new Date() }) {
   const { date } = istNow(now);
   const open = isOpen(b.working_hours, now);
   const missing = leads.missingFields(lead);
+  const { rows: [closed] } = lead ? { rows: [] } : await query(
+    `SELECT lost_reason FROM leads WHERE conversation_id = $1 AND status = 'lost' AND deleted_at IS NULL
+        AND updated_at > now() - interval '30 minutes' ORDER BY updated_at DESC LIMIT 1`, [conversationId]);
 
   const lines = [
     '## Live context (for you only, never quote this section)',
     `Now: ${date.toISOString().slice(0, 10)} ${date.toISOString().slice(11, 16)} IST (${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][date.getUTCDay()]}).`,
     `Team: ${open ? 'online now' : 'offline now (outside working hours): you still help, but say a person confirms bookings when the team is back'}.`,
     `Customer: ${conv?.name || 'name unknown'}.`,
+    '',
+    ...(closed ? ['', `Enquiry closed just now (${closed.lost_reason}): reply once, kindly and briefly. No photos, prices or questions; they can message any time.`] : []),
     '',
     '### What we know about the event',
     lead ? [

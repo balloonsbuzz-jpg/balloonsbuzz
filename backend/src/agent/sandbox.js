@@ -80,8 +80,10 @@ async function customerSays(user, { text, location }) {
     return m.id;
   });
   const handed = type === 'text' ? await maybeKeywordHandover(user.tenantId, conversationId, text) : false;
+  const lost = type === 'text' && !handed ? await leads.maybeKeywordLost(user.tenantId, conversationId, text) : null;
   let result;
   if (handed) result = { outcome: 'handover', messages: 0, keyword: true };
+  else if (lost?.kind === 'do_not_message') result = { outcome: 'lead_lost', messages: 0, keyword: lost.keyword };
   else {
     try {
       result = await runTurn({ tenantId: user.tenantId, conversationId, triggerMessageId: messageId, sandbox: true });

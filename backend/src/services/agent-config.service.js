@@ -48,7 +48,11 @@ const patchSchema = z.object({
     input: z.number().min(0), cached_input: z.number().min(0), output: z.number().min(0),
     currency: z.enum(['USD', 'INR']),
   }).strict().optional(),
-  settings: z.record(z.string(), z.unknown()).optional(),
+  settings: z.object({
+    require_event_date: z.boolean().optional(),
+    lost_keywords: z.array(z.string().trim().toLowerCase().min(2).max(60)).max(60).optional(),
+    do_not_message_keywords: z.array(z.string().trim().toLowerCase().min(2).max(60)).max(60).optional(),
+  }).passthrough().optional(),
 }).strict();
 
 function keySource(row) {

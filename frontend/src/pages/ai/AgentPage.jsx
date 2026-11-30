@@ -26,7 +26,7 @@ const EDITABLE = [
   'is_enabled', 'provider', 'model', 'base_url', 'fallback_model', 'system_prompt', 'temperature',
   'max_output_tokens', 'max_tool_iterations', 'max_history_messages', 'summary_every_messages',
   'max_message_chars', 'max_messages_per_turn', 'response_delay_min_ms', 'response_delay_max_ms',
-  'stuck_threshold', 'handover_keywords', 'handover_message', 'out_of_hours_message', 'pricing_per_1m',
+  'stuck_threshold', 'handover_keywords', 'handover_message', 'out_of_hours_message', 'pricing_per_1m', 'settings',
 ];
 const PROVIDERS = [
   ['deepseek', 'DeepSeek'], ['openai', 'OpenAI'], ['anthropic', 'Anthropic'], ['gemini', 'Google Gemini'],
@@ -279,6 +279,30 @@ function ApiKeyCard({ config, canWrite }) {
   );
 }
 
+function EnquiryRules({ settings, onChange }) {
+  const put = (k) => (v) => onChange({ ...settings, [k]: v });
+  return (
+    <Card className="lg:col-span-2">
+      <CardHeader>
+        <CardTitle>Enquiries</CardTitle>
+        <CardDescription>An enquiry is marked lost only after its event date has passed, or when the customer uses one of these phrases.</CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-4 lg:grid-cols-2">
+        <label className="flex items-start gap-3 lg:col-span-2">
+          <Switch checked={settings.require_event_date !== false} onCheckedChange={put('require_event_date')} aria-label="Ask the event date first" />
+          <span className="text-sm"><b>Ask the event date first.</b> No photos or prices until the customer gives the date (unless they say it isn’t fixed yet).</span>
+        </label>
+        <Field id="lost_keywords" label="“Not interested” phrases" hint="Marks the enquiry lost; the bot replies once, kindly. Press Enter to add.">
+          <ChipsInput id="lost_keywords" value={settings.lost_keywords || []} onChange={put('lost_keywords')} placeholder="e.g. not interested anymore" />
+        </Field>
+        <Field id="do_not_message_keywords" label="“Don’t message me” phrases" hint="Marks the enquiry lost, takes them off broadcasts, and the bot stays quiet.">
+          <ChipsInput id="do_not_message_keywords" value={settings.do_not_message_keywords || []} onChange={put('do_not_message_keywords')} placeholder="e.g. please don't message" />
+        </Field>
+      </CardContent>
+    </Card>
+  );
+}
+
 function BehaviourTab({ draft, set, canWrite }) {
   const delayInvalid = draft.response_delay_max_ms < draft.response_delay_min_ms;
   return (
@@ -320,6 +344,7 @@ function BehaviourTab({ draft, set, canWrite }) {
           </Field>
         </CardContent>
       </Card>
+      <EnquiryRules settings={draft.settings || {}} onChange={set('settings')} />
     </fieldset>
   );
 }

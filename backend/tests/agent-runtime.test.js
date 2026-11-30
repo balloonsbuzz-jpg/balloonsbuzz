@@ -89,7 +89,7 @@ describe('(a) qualifying the details', () => {
     expect(first.messages[0].content).toMatch(/BalloonsBuzz WhatsApp assistant/);          // Phase 4 prompt file
     expect(first.messages[1].content).toMatch(/Still missing: event_date, occasion, theme, venue, budget\. Ask for the event date first\./);
     expect(first.messages[1].content).not.toMatch(/guest/);
-    expect(first.tools.map((t) => t.function.name)).toEqual(expect.arrayContaining(['get_pricing', 'send_photos', 'update_lead', 'handover_to_human', 'mark_lead_lost']));
+    expect(first.tools.map((t) => t.function.name)).toEqual(expect.arrayContaining(['get_pricing', 'send_photos', 'update_lead', 'handover_to_human']));
     expect(first.tools.find((t) => t.function.name === 'update_lead').function.parameters.properties).not.toHaveProperty('guest_count');
     expect(llm.requests[0].auth).toBe('Bearer sk-test-env-key-0000');
     // the second turn sees the saved details
@@ -98,14 +98,37 @@ describe('(a) qualifying the details', () => {
     expect(llm.requests[2].body.messages[1].content).toMatch(/All details collected/);
   });
 
-  test('photos and prices still go out without a date, with a reminder to ask for it', async () => {
-    llm.script(call('send_photos', { theme: 'zorbo', count: 1 }), say('Here is one! Which date is the party? 📅'));
-    await chat('zorbo designs please');
+  test('date first: no photos or prices before the date, unless it is not fixed yet; switchable', async () => {
+    const setRule = (on) => pool.query(`UPDATE ai_agent_config SET settings = settings || jsonb_build_object('require_event_date', $1::boolean)`, [on]);
+    await setRule(true);
+    try {
+      llm.script(call('send_photos', { theme: 'zorbo', count: 1 }), say('Sure! For which date is the event? 📅'));
+      let s = await chat('zorbo designs please');
+      expect(toolResult(llm.requests[1].body, 'send_photos').error).toMatch(/Ask for the event date first/);
+      expect(s.messages.filter((m) => m.message_type === 'image')).toHaveLength(0);
+      expect(llm.requests[0].body.tools.find((t) => t.function.name === 'send_photos').function.parameters.properties).toHaveProperty('date_not_fixed');
+
+      llm.script(call('get_pricing', { package_key: 'semi_arch' }), say('Which date?'));
+      await chat('price of semi arch?');
+      expect(toolResult(llm.requests[3].body, 'get_pricing').error).toMatch(/event date first/);
+
+      llm.script(call('send_photos', { theme: 'zorbo', count: 1, date_not_fixed: true }), say('Here is one 🎈'));
+      s = await chat('date not fixed yet, just show');
+      expect(toolResult(llm.requests[5].body, 'send_photos').sent).toHaveLength(1);
+
+      llm.script(call('update_lead', { event_date: '2026-12-20' }), call('send_photos', { theme: 'zorbo', count: 1 }), say('Another one 🎈'));
+      await chat('ok it is 20 Dec');
+      expect(toolResult(llm.requests[8].body, 'send_photos').sent).toHaveLength(1);
+      expect(toolResult(llm.requests[8].body, 'send_photos')).not.toHaveProperty('ask_date');
+    } finally {
+      await setRule(false);
+    }
+    // switched off: photos go out, with a reminder to ask
+    await owner.post('/api/agent/sandbox/reset', {});
+    llm.reset();
+    llm.script(call('send_photos', { theme: 'zorbo', count: 1 }), say('Here! Which date? 📅'));
+    await chat('zorbo');
     expect(toolResult(llm.requests[1].body, 'send_photos').ask_date).toMatch(/ask for it/);
-    llm.script(call('update_lead', { event_date: '2026-12-20' }), call('send_photos', { theme: 'zorbo', count: 1 }), say('Another one 🎈'));
-    await chat('20 Dec');
-    expect(toolResult(llm.requests[4].body, 'send_photos').sent).toHaveLength(1);
-    expect(toolResult(llm.requests[4].body, 'send_photos')).not.toHaveProperty('ask_date');
   });
 });
 
@@ -113,40 +136,66 @@ describe('closing lost enquiries', () => {
   const lostLead = () => one(
     `SELECT l.status, l.lost_reason FROM leads l JOIN conversations cv ON cv.id = l.conversation_id
       WHERE cv.is_sandbox AND l.deleted_at IS NULL ORDER BY l.updated_at DESC LIMIT 1`);
-  const todayIST = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+  const sandboxOptedIn = async () => (await one(
+    `SELECT ct.opted_in FROM contacts ct JOIN conversations cv ON cv.contact_id = ct.id WHERE cv.is_sandbox ORDER BY ct.updated_at DESC LIMIT 1`)).opted_in;
 
-  test('"booked somewhere else" marks the lead lost and cancels pending follow-ups', async () => {
-    llm.script(call('update_lead', { occasion: 'birthday' }), call('schedule_followup', { send_at: new Date(Date.now() + 86_400_000).toISOString(), message: 'Hi again 🎈' }), say('Sure, take your time!'));
-    await chat('birthday, will check and tell');
-    // a follow-up the customer's next message would not cancel (like an automation's quote reminder)
+  test('the bot has no tool to close an enquiry by itself', async () => {
+    llm.script(say('Hi! For which date is the event? 📅'));
+    await chat('hi');
+    expect(llm.requests[0].body.tools.map((t) => t.function.name)).not.toContain('mark_lead_lost');
+  });
+
+  test('"I am not interested anymore" marks it lost, cancels follow-ups, and the bot replies once kindly', async () => {
+    await pool.query(`UPDATE ai_tools SET is_enabled = true WHERE name = 'schedule_followup'`);   // another suite switches it off
+    llm.script(call('update_lead', { occasion: 'birthday', event_date: '2026-12-20' }),
+      call('schedule_followup', { send_at: new Date(Date.now() + 86_400_000).toISOString(), message: 'Hi again 🎈' }), say('Sure, take your time!'));
+    await chat('birthday on 20 Dec, will check and tell');
     await pool.query(`UPDATE followups f SET cancel_on_reply = false FROM conversations cv WHERE cv.id = f.conversation_id AND cv.is_sandbox`);
-    llm.script(call('mark_lead_lost', { reason: 'booked_elsewhere', details: 'booked with a friend' }), say('No problem, thank you! Message us any time 🎈'));
-    const s = await chat('we already booked with someone else');
-    expect(s.result.outcome).toBe('replied');
-    expect(await lostLead()).toEqual({ status: 'lost', lost_reason: 'Booked elsewhere: booked with a friend' });
-    expect(s.lead).toEqual(expect.objectContaining({ missing: expect.arrayContaining(['event_date']) }));   // no open lead now
-    const { rows } = await pool.query(
-      `SELECT f.status, f.cancel_reason FROM followups f JOIN conversations cv ON cv.id = f.conversation_id WHERE cv.is_sandbox`);
+    llm.script(say('No problem, thank you! Message us any time 🎈'));
+    const s = await chat('Sorry, I am NOT interested anymore.');
+    expect(await lostLead()).toEqual({ status: 'lost', lost_reason: 'Customer said "not interested anymore"' });
+    expect(botTexts(s).at(-1)).toMatch(/thank you/);
+    expect(llm.requests.at(-1).body.messages[1].content).toMatch(/Enquiry closed just now/);
+    const { rows } = await pool.query(`SELECT f.status, f.cancel_reason FROM followups f JOIN conversations cv ON cv.id = f.conversation_id WHERE cv.is_sandbox`);
     expect(rows).toEqual([{ status: 'cancelled', cancel_reason: 'lead lost' }]);
+    expect(await sandboxOptedIn()).toBe(true);
   });
 
-  test('"not interested" before anything was saved still counts as a lost lead', async () => {
-    llm.script(call('mark_lead_lost', { reason: 'not_interested' }), say('Okay, thank you! 😊'));
-    await chat('not interested');
-    expect(await lostLead()).toEqual({ status: 'lost', lost_reason: 'Not interested' });
+  test('"please don’t message" marks it lost, opts out of broadcasts, and the bot stays quiet', async () => {
+    const s = await chat('Please don’t message me again!!');
+    expect(s.result).toMatchObject({ outcome: 'lead_lost', keyword: 'dont message' });
+    expect(llm.requests).toHaveLength(0);
+    expect(await lostLead()).toEqual({ status: 'lost', lost_reason: 'Customer said "dont message"' });
+    expect(await sandboxOptedIn()).toBe(false);
   });
 
-  test('an unknown reason is refused', async () => {
-    llm.script(call('mark_lead_lost', { reason: 'too_expensive' }), say('ok'));
-    await chat('too costly');
-    expect(toolResult(llm.requests[1].body, 'mark_lead_lost').error).toMatch(/reason/);
+  test('other no-like messages do not close it; the phrases are editable', async () => {
+    llm.script(call('update_lead', { occasion: 'birthday' }), say('Shall I show cheaper ones?'), say('ok'));
+    await chat('birthday. too expensive, show another one');
+    await chat('I will message later');
+    expect(await lostLead()).toMatchObject({ status: 'qualifying' });
+    const { settings } = await one(`SELECT settings FROM ai_agent_config WHERE tenant_id = $1`, [tenantId]);
+    await pool.query(`UPDATE ai_agent_config SET settings = settings || '{"lost_keywords":["changed my mind"]}'::jsonb WHERE tenant_id = $1`, [tenantId]);
+    try {
+      llm.script(say('Okay, thank you!'));
+      await chat('I changed my mind');
+      expect(await lostLead()).toMatchObject({ status: 'lost', lost_reason: 'Customer said "changed my mind"' });
+    } finally {
+      await pool.query(`UPDATE ai_agent_config SET settings = $2 WHERE tenant_id = $1`, [tenantId, settings]);
+    }
   });
 
-  test('a same-day event closes the lead; a past date is sent back to be checked', async () => {
-    llm.script(call('update_lead', { occasion: 'birthday', event_date: todayIST() }), say('Sorry, we need the order a day before 🙏'));
+  test('a same-day date stays open; only a past event date closes it, by the clock', async () => {
+    const todayIST = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+    llm.script(call('update_lead', { occasion: 'birthday', event_date: todayIST }), say('Let me check with the team 🙏'));
     await chat('birthday today evening');
-    expect(toolResult(llm.requests[1].body, 'update_lead').lead_closed).toMatch(/today/);
-    expect(await lostLead()).toEqual({ status: 'lost', lost_reason: 'Event is today (same day)' });
+    expect(await lostLead()).toMatchObject({ status: 'qualifying' });
+
+    const { closeDueLeads } = require('../src/agent/leads');
+    expect(await closeDueLeads({ tenantId, today: todayIST })).toBe(0);
+    const tomorrow = new Date(Date.now() + 330 * 60_000 + 86_400_000).toISOString().slice(0, 10);
+    expect(await closeDueLeads({ tenantId, today: tomorrow })).toBeGreaterThanOrEqual(1);
+    expect(await lostLead()).toEqual({ status: 'lost', lost_reason: 'Event date passed' });
 
     await owner.post('/api/agent/sandbox/reset', {});
     llm.reset();
@@ -154,17 +203,6 @@ describe('closing lost enquiries', () => {
     const s = await chat('5th Jan');
     expect(toolResult(llm.requests[1].body, 'update_lead').error).toMatch(/in the past/);
     expect(s.lead).toMatchObject({ status: 'qualifying', event_date: null, occasion_name: 'Birthday' });
-  });
-
-  test('open leads whose event day has come are closed by the clock; booked ones are not', async () => {
-    const { closeDueLeads } = require('../src/agent/leads');
-    llm.script(call('update_lead', { event_date: '2026-12-20' }), say('Noted!'));
-    await chat('20 Dec');
-    expect(await closeDueLeads({ tenantId, today: '2026-12-19' })).toBe(0);
-    expect(await closeDueLeads({ tenantId, today: '2026-12-20' })).toBeGreaterThanOrEqual(1);
-    expect(await lostLead()).toEqual({ status: 'lost', lost_reason: 'Event day reached without booking' });
-    const won = await one(`SELECT count(*)::int AS n FROM leads WHERE tenant_id = $1 AND status = 'won' AND lost_reason IS NOT NULL`, [tenantId]);
-    expect(won.n).toBe(0);
   });
 });
 
