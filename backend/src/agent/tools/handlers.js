@@ -12,6 +12,10 @@ const { enqueue } = require('../../queue/jobs');
 const { checkPrices } = require('../guard');
 const leads = require('../leads');
 const bookings = require('../../bookings/bookings.service');
+const costbook = require('../../costbook/costbook.service');
+const vision = require('../../costbook/vision');
+const graph = require('../../whatsapp/graph');
+const { getForSending } = require('../../whatsapp/account.service');
 
 const inr = (v) => `₹${Math.round(Number(v)).toLocaleString('en-IN')}`;
 
@@ -131,6 +135,81 @@ async function sendPhotos(a, ctx) {
     note: r.fallback ? notes[r.fallback] : (r.items.length ? 'Photos are sent with their captions; do not repeat prices one by one, just ask which they like.' : 'No new photos left for this request.'),
     suggested_themes: r.suggestions?.map((s) => s.name),
   };
+}
+
+// ── estimate_from_photo ─────────────────────────────────────────
+/** Bytes of a customer photo: uploaded in the test chat, or fetched from Meta. */
+async function photoBytes(m) {
+  if (m.data) return { buffer: m.data, mime: m.mime_type || 'image/jpeg' };
+  if (!m.wa_media_id || !m.whatsapp_account_id) throw new Error('photo not available');
+  const account = await getForSending(m.whatsapp_account_id);
+  const info = await graph.mediaInfo(m.wa_media_id, account.token);
+  const res = await graph.downloadMedia(info.url, account.token);
+  return { buffer: Buffer.from(await res.arrayBuffer()), mime: m.mime_type || res.headers.get('content-type') || 'image/jpeg' };
+}
+
+// Only the customer price range goes back to the model: the cost and the lowest price stay in the
+// quote (every amount in a tool result may be said to the customer).
+async function estimateFromPhoto(a, ctx) {
+  const { rows: [m] } = await query(
+    `SELECT m.id, md.data, md.mime_type, md.wa_media_id, cv.whatsapp_account_id
+       FROM messages m JOIN media md ON md.id = m.media_id JOIN conversations cv ON cv.id = m.conversation_id
+      WHERE m.conversation_id = $1 AND m.direction = 'inbound' AND m.message_type = 'image'
+      ORDER BY m.created_at DESC LIMIT 1`, [ctx.conversationId]);
+  if (!m) return { error: 'The customer has not sent a photo in this chat. Ask them to send the photo of the design they like.' };
+
+  const { rows: [prev] } = await query(
+    `SELECT q.id, e.metadata FROM quotes q JOIN quote_events e ON e.quote_id = q.id AND e.event_type = 'issued'
+      WHERE q.conversation_id = $1 AND q.status IN ('issued','negotiating') AND e.metadata->>'photo_message_id' = $2
+      ORDER BY q.created_at DESC LIMIT 1`, [ctx.conversationId, m.id]);
+  if (prev) return prev.metadata.reply;                      // same photo: same answer
+
+  const records = await costbook.usableRecords(ctx.tenantId);
+  const rateRows = await costbook.rates(ctx.tenantId);
+  if (!rateRows.some((r) => r.customer_unit != null)) {
+    return { error: 'No cost book yet, so a photo cannot be priced. Say the team will check the design and share the price, and call handover_to_human.' };
+  }
+  const img = await photoBytes(m);
+  const seen = await vision.readPhoto(ctx.cfg, img.buffer, img.mime);
+  if (!seen.features.is_decoration || !Object.keys(seen.features.counts).length) {
+    return { not_a_decoration: true, instruction: 'This photo does not look like a balloon decoration. Ask what they would like, or offer to show our designs.' };
+  }
+  const margin = Number(ctx.cfg.settings?.estimate_min_margin_pct ?? 25);
+  const e = costbook.estimate(seen.features, rateRows, records, margin);
+  if (!e.high) return { error: 'Could not price this photo. Say the team will check it and share the price, and call handover_to_human.' };
+
+  const lead = await leads.getOrCreate(ctx.tenantId, ctx.conversationId);
+  const travel = lead.distance_charge != null ? Number(lead.distance_charge) : 0;
+  const reply = {
+    approx_range: [e.low, e.high],
+    ...(travel ? { travel_charge: travel, total_price_upto: e.high + travel } : {}),
+    seen: e.lines.filter((l) => l.qty > 0 && !['transport', 'labour', 'consumables', 'food'].includes(l.kind)).map((l) => `${l.qty} × ${l.label}`),
+    theme: seen.features.theme || null,
+    travel: travel ? 'included in total_price_upto' : 'not included: ask for the venue location when they want the total',
+    instruction: 'Say it is approx. this range for a setup like the photo, and that the team confirms the exact items and final amount. '
+      + 'Do not list item prices. For a discount request use check_negotiation_limit as usual.',
+  };
+  const { rows: [pkg] } = await query(`SELECT id FROM packages WHERE tenant_id = $1 AND key = 'photo_estimate' AND deleted_at IS NULL`, [ctx.tenantId]);
+  if (!pkg) return { error: 'Photo pricing is not set up. Say the team will share the price, and call handover_to_human.' };
+  const { rows: [rule] } = await query(`SELECT id FROM negotiation_rules WHERE tenant_id = $1 AND scope = 'global' LIMIT 1`, [ctx.tenantId]);
+  const quote = await withTx(async (c) => {
+    await c.query(`UPDATE quotes SET status = 'superseded' WHERE conversation_id = $1 AND package_id = $2 AND status IN ('issued','negotiating')`, [ctx.conversationId, pkg.id]);
+    const { rows: [row] } = await c.query(
+      `INSERT INTO quotes (tenant_id, lead_id, conversation_id, package_id, negotiation_rule_id, list_price, addons_total, distance_charge,
+                           discount_amount, final_price, floor_price, line_items, valid_until, created_by_type)
+       VALUES ($1,$2,$3,$4,$5,$6,0,$7,0,$8,$9,$10, now() + interval '7 days','bot') RETURNING id`,
+      [ctx.tenantId, lead.id, ctx.conversationId, pkg.id, rule?.id || null, e.high, travel, e.high + travel, Math.min(e.floor, e.high) + travel,
+        JSON.stringify(e.lines.map((l) => ({ label: `${l.label} × ${l.qty}`, amount: l.customer })))]);
+    await c.query(
+      `INSERT INTO quote_events (tenant_id, quote_id, conversation_id, event_type, offered_price, actor_type, metadata)
+       VALUES ($1,$2,$3,'issued',$4,'bot',$5)`,
+      [ctx.tenantId, row.id, ctx.conversationId, e.high + travel, JSON.stringify({
+        run_id: ctx.runId, photo_message_id: m.id, features: seen.features, store_cost: e.store, floor: e.floor, similar: e.similar,
+        missing_rates: e.missing, vision_usage: seen.usage, reply: { ...reply, quote_id: row.id } })]);
+    await c.query(`UPDATE leads SET package_id = $2, status = CASE WHEN status IN ('new','qualifying') THEN 'quoted' ELSE status END, last_activity_at = now() WHERE id = $1`, [lead.id, pkg.id]);
+    return row;
+  });
+  return { quote_id: quote.id, ...reply };
 }
 
 // ── distance ────────────────────────────────────────────────────
@@ -357,6 +436,7 @@ async function scheduleFollowup(a, ctx) {
 
 const HANDLERS = {
   get_pricing: dateFirst(getPricing),
+  estimate_from_photo: dateFirst(estimateFromPhoto),
   send_photos: dateFirst(sendPhotos),
   calculate_distance_charge: calculateDistance,
   check_negotiation_limit: checkNegotiation,

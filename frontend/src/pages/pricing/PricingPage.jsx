@@ -6,6 +6,7 @@ import ThemesTab from './ThemesTab';
 import NegotiationTab from './NegotiationTab';
 import DistanceTab from './DistanceTab';
 import QuoteTab from './QuoteTab';
+import CostBookTab from './CostBookTab';
 
 const TABS = [
   ['prices', 'Design prices', PackagesTab],
@@ -13,6 +14,7 @@ const TABS = [
   ['distance', 'Distance', DistanceTab],
   ['themes', 'Themes', ThemesTab],
   ['quote', 'Quote calculator', QuoteTab],
+  ['costbook', 'Cost book', CostBookTab],
 ];
 
 export default function PricingPage() {

@@ -51,7 +51,9 @@ const sayBody = z.object({
     lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180),
     name: z.string().trim().max(100).optional(), address: z.string().trim().max(300).optional(),
   }).strict().optional(),
-}).strict().refine((b) => b.text || b.location, 'Type a message or share a location');
+  // a photo (resized in the browser), optionally with text as its caption
+  image: z.object({ data_url: z.string().max(1_000_000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/) }).strict().optional(),
+}).strict().refine((b) => b.text || b.location || b.image, 'Type a message, send a photo or share a location');
 
 router.post('/sandbox/messages', write, limits.aiTestChat, ah(async (req, res) => {
   const b = parse(sayBody, req.body);

@@ -106,4 +106,4 @@ function costInr(usage, pricing = {}, usdInr = 84) {
   return pricing.currency === 'USD' ? amount * usdInr : amount;
 }
 
-module.exports = { chat, costInr, LlmError, DEFAULT_BASE_URL };
+module.exports = { chat, costInr, LlmError, DEFAULT_BASE_URL, resolveEndpoint, callOnce };

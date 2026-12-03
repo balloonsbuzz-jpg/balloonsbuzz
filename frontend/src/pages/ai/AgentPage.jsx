@@ -295,6 +295,11 @@ function EnquiryRules({ settings, onChange }) {
         <Field id="lost_keywords" label="“Not interested” phrases" hint="Marks the enquiry lost; the bot replies once, kindly. Press Enter to add.">
           <ChipsInput id="lost_keywords" value={settings.lost_keywords || []} onChange={put('lost_keywords')} placeholder="e.g. not interested anymore" />
         </Field>
+        <Field id="estimate_min_margin_pct" label="Lowest price for photo estimates" hint="The bot never agrees below our cost plus this margin (from Pricing → Cost book).">
+          <div className="flex items-center gap-2"><span className="text-sm">Cost +</span>
+            <Input id="estimate_min_margin_pct" type="number" min={0} max={300} className="max-w-24" value={settings.estimate_min_margin_pct ?? 25}
+              onChange={(e) => put('estimate_min_margin_pct')(e.target.value === '' ? 0 : Number(e.target.value))} /><span className="text-sm">%</span></div>
+        </Field>
         <Field id="do_not_message_keywords" label="“Don’t message me” phrases" hint="Marks the enquiry lost, takes them off broadcasts, and the bot stays quiet.">
           <ChipsInput id="do_not_message_keywords" value={settings.do_not_message_keywords || []} onChange={put('do_not_message_keywords')} placeholder="e.g. please don't message" />
         </Field>

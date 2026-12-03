@@ -36,7 +36,7 @@ async function state(user) {
   const conversationId = await ensure(user);
   const [conv, messages, lead, quotes, runs] = await Promise.all([
     query(`SELECT id, handling_mode, needs_human, handover_reason FROM conversations WHERE id = $1`, [conversationId]),
-    query(`SELECT m.id, m.direction, m.sender_type, m.message_type, m.body, m.payload, m.status, m.is_internal_note, m.created_at,
+    query(`SELECT m.id, m.direction, m.sender_type, m.message_type, m.body, m.payload, m.status, m.is_internal_note, m.created_at, m.media_id,
                   m.gallery_item_id, COALESCE(a.thumb_url, a.public_url) AS image_url
              FROM messages m LEFT JOIN gallery_items g ON g.id = m.gallery_item_id LEFT JOIN gallery_assets a ON a.id = g.asset_id
             WHERE m.conversation_id = $1 ORDER BY m.created_at, m.id LIMIT 300`, [conversationId]),
@@ -61,21 +61,29 @@ async function state(user) {
 }
 
 /** The tester types as the customer (or shares a pin); the agent answers synchronously. */
-async function customerSays(user, { text, location }) {
-  if (!text && !location) throw badRequest('Type a message or share a location');
+async function customerSays(user, { text, location, image }) {
+  if (!text && !location && !image) throw badRequest('Type a message, send a photo or share a location');
   const conversationId = await ensure(user);
-  const type = location ? 'location' : 'text';
+  const type = location ? 'location' : image ? 'image' : 'text';
   const body = location ? (location.address || location.name || null) : text;
   const payload = location ? { latitude: location.lat, longitude: location.lng, name: location.name || null, address: location.address || null } : {};
   const messageId = await withTx(async (c) => {
     const { rows: [cv] } = await c.query(`SELECT contact_id FROM conversations WHERE id = $1`, [conversationId]);
+    let mediaId = null;
+    if (image) {
+      const [, mime, b64] = image.data_url.match(/^data:([^;]+);base64,(.*)$/);
+      const data = Buffer.from(b64, 'base64');
+      ({ rows: [{ id: mediaId }] } = await c.query(
+        `INSERT INTO media (tenant_id, source, mime_type, size_bytes, data, download_status, uploaded_by) VALUES ($1,'upload',$2,$3,$4,'stored',$5) RETURNING id`,
+        [user.tenantId, mime, data.length, data, user.id]));
+    }
     const { rows: [m] } = await c.query(
-      `INSERT INTO messages (tenant_id, conversation_id, contact_id, direction, sender_type, message_type, body, payload, status, wa_message_id, sent_at)
-       VALUES ($1,$2,$3,'inbound','customer',$4,$5,$6,'received','sandbox.in.' || gen_random_uuid(), now()) RETURNING id`,
-      [user.tenantId, conversationId, cv.contact_id, type, body, JSON.stringify(payload)]);
+      `INSERT INTO messages (tenant_id, conversation_id, contact_id, direction, sender_type, message_type, body, payload, media_id, status, wa_message_id, sent_at)
+       VALUES ($1,$2,$3,'inbound','customer',$4,$5,$6,$7,'received','sandbox.in.' || gen_random_uuid(), now()) RETURNING id`,
+      [user.tenantId, conversationId, cv.contact_id, type, body, JSON.stringify(payload), mediaId]);
     await c.query(
       `UPDATE conversations SET last_inbound_at = now(), last_message_at = now(), last_message_preview = $2, last_message_direction = 'inbound' WHERE id = $1`,
-      [conversationId, (body || '📍 Location').slice(0, 120)]);
+      [conversationId, (body || (image ? '📷 Photo' : '📍 Location')).slice(0, 120)]);
     await cancelFollowupsOnReply(conversationId, c);
     return m.id;
   });

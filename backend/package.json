@@ -10,7 +10,8 @@
     "worker": "node src/worker.js",
     "dev:worker": "node --watch src/worker.js",
     "test:unit": "jest --config jest.unit.config.js",
-    "gallery:import": "node scripts/gallery-import.js"
+    "gallery:import": "node scripts/gallery-import.js",
+    "costbook:import": "node scripts/costbook-import.js"
   },
   "dependencies": {
     "@vercel/functions": "^3.11.3",

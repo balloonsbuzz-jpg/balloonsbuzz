@@ -52,6 +52,7 @@ const patchSchema = z.object({
     require_event_date: z.boolean().optional(),
     lost_keywords: z.array(z.string().trim().toLowerCase().min(2).max(60)).max(60).optional(),
     do_not_message_keywords: z.array(z.string().trim().toLowerCase().min(2).max(60)).max(60).optional(),
+    estimate_min_margin_pct: z.number().min(0).max(300).optional(),
   }).passthrough().optional(),
 }).strict();
 

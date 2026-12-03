@@ -130,3 +130,10 @@ JOIN (VALUES
   ('space','space'),('space','astronaut'),('space','rocket')
 ) AS a(theme_key, alias) ON a.theme_key = th.key
 ON CONFLICT (tenant_id, alias) DO NOTHING;
+
+-- Photo estimates (cost book) need a design category for their quotes; not shown to customers.
+INSERT INTO packages (tenant_id, key, name, kind, description, sort_order, is_active)
+SELECT t.id, 'photo_estimate', 'Custom design (from customer photo)', 'package',
+       'Priced from the cost book when a customer sends a reference photo.', 999, false
+FROM tenants t WHERE t.slug = 'balloonsbuzz'
+ON CONFLICT (tenant_id, key) WHERE deleted_at IS NULL DO NOTHING;

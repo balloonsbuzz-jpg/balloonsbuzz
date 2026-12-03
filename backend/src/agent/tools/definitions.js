@@ -48,6 +48,10 @@ const TOOLS = {
       },
     },
   },
+  estimate_from_photo: {
+    schema: z.object({ date_not_fixed: z.boolean().optional() }),
+    parameters: { type: 'object', properties: { date_not_fixed: DATE_NOT_FIXED } },
+  },
   calculate_distance_charge: {
     schema: z.object({
       latitude: z.coerce.number().min(-90).max(90).optional(),

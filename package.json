@@ -25,7 +25,8 @@
     "test:db": "jest --runInBand db/tests",
     "create-owner": "node backend/scripts/create-owner.js",
     "dev:worker": "npm run dev:worker -w backend",
-    "gallery:import": "npm run gallery:import -w @bb/backend --"
+    "gallery:import": "npm run gallery:import -w @bb/backend --",
+    "costbook:import": "npm run costbook:import -w @bb/backend --"
   },
   "dependencies": {
     "dotenv": "^16.4.5",

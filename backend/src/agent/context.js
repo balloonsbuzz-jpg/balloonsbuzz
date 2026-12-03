@@ -41,7 +41,7 @@ function describeMessage(m) {
   const p = m.payload || {};
   switch (m.message_type) {
     case 'text': return m.body;
-    case 'image': return m.direction === 'inbound' ? `[Customer sent a photo${m.body ? `: ${m.body}` : ''}]` : `[Photo sent: ${(m.body || '').replace(/\n/g, ' · ')}${m.gallery_item_id ? ` (photo_id ${m.gallery_item_id})` : ''}]`;
+    case 'image': return m.direction === 'inbound' ? `[Customer sent a photo${m.body ? `: ${m.body}` : ''}] (to price a design like it, call estimate_from_photo)` : `[Photo sent: ${(m.body || '').replace(/\n/g, ' · ')}${m.gallery_item_id ? ` (photo_id ${m.gallery_item_id})` : ''}]`;
     case 'location': return `[Customer shared a location pin: latitude ${p.latitude}, longitude ${p.longitude}${p.name ? `, ${p.name}` : ''}${p.address ? `, ${p.address}` : ''}]`;
     case 'interactive': case 'button': return m.direction === 'inbound' ? `[Tapped: ${m.body}]` : (m.body || '[Buttons sent]');
     case 'audio': return '[Voice note: you cannot listen to it. Politely ask them to type.]';

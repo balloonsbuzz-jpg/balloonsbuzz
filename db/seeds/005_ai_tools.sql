@@ -15,6 +15,11 @@ FROM tenants t CROSS JOIN (VALUES
    '{"type":"object","properties":{"occasion":{"type":"string"},"theme":{"type":"string"},"package_key":{"type":"string"},"budget_min":{"type":"number"},"budget_max":{"type":"number"},"style":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":5}}}',
    '{"default_count":3,"max_count":5,"budget_upsell_pct":15,"spread_across_packages":true}', false, 20),
 
+  ('estimate_from_photo', 'Estimate from customer photo',
+   'Look at the latest photo the customer sent (a decoration they like) and estimate its price from our cost book. Use it when a customer sends a photo and asks how much it costs, or wants something like it. Returns an approximate price range and what was seen in the photo: say the range as "approx." and that the team confirms the final amount.',
+   '{"type":"object","properties":{}}',
+   '{}', false, 25),
+
   ('calculate_distance_charge', 'Calculate distance charge',
    'Calculate the travel charge from the BalloonsBuzz base in Miyapur to the venue. Needs the venue location pin (latitude/longitude) or a full address. If you have neither, call request_location first.',
    '{"type":"object","properties":{"latitude":{"type":"number"},"longitude":{"type":"number"},"address":{"type":"string"}}}',

@@ -2,12 +2,12 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { PaperPlaneRight, MapPin, ArrowCounterClockwise, Play, CheckCircle, Circle, CaretRight, Warning, Robot, Wrench } from '@phosphor-icons/react';
+import { PaperPlaneRight, MapPin, ArrowCounterClockwise, Play, CheckCircle, Circle, CaretRight, Warning, Robot, Wrench, Camera } from '@phosphor-icons/react';
 import { PageHeader } from '@/components/layout/AppLayout';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { api, errorMessage } from '@/lib/api';
+import { api, errorMessage, apiUrl } from '@/lib/api';
 import { inr } from '@/lib/money';
 import { cn } from '@/lib/utils';
 import { useAgentConfig } from './useAgentConfig';
@@ -38,6 +38,24 @@ const FIELDS = [
   ['venue', 'Venue', (l) => l.venue_address || (l.venue_lat != null ? `Pin, ${l.distance_km} km` : null)],
   ['budget', 'Budget', (l) => (l.budget_max != null ? `${inr(l.budget_min ?? l.budget_max)}–${inr(l.budget_max)}` : null)],
 ];
+
+/** Photos are sent as data URLs: shrink to at most 1280 px JPEG so they fit the request limit. */
+function shrinkImage(file, max = 1280) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale); canvas.height = Math.round(img.height * scale);
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad image')); };
+    img.src = url;
+  });
+}
 
 export default function TestChatPage() {
   const qc = useQueryClient();
@@ -90,6 +108,16 @@ function ChatPane({ state, mode, pending, onSend, onResume }) {
     setText('');
   };
   const sharePin = ([name, lat, lng]) => onSend({ location: { lat, lng, name, address: `${name.replace(/ \(far\)$/, '')}, Hyderabad` } });
+  const fileRef = useRef(null);
+  const sendPhoto = async (file) => {
+    if (!file) return;
+    try {
+      const dataUrl = await shrinkImage(file);
+      const caption = text.trim();
+      onSend({ image: { data_url: dataUrl }, ...(caption ? { text: caption } : {}) });
+      setText('');
+    } catch { toast.error('Could not read that image'); }
+  };
 
   return (
     <div className="flex h-[calc(100dvh-220px)] min-h-[480px] flex-col overflow-hidden rounded-xl border bg-card">
@@ -121,6 +149,10 @@ function ChatPane({ state, mode, pending, onSend, onResume }) {
             {PINS.map((p) => <DropdownMenuItem key={p[0]} onClick={() => sharePin(p)}>📍 {p[0]}</DropdownMenuItem>)}
           </DropdownMenuContent>
         </DropdownMenu>
+        <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { sendPhoto(e.target.files?.[0]); e.target.value = ''; }} />
+        <Button type="button" size="icon" variant="ghost" aria-label="Send a photo as the customer" disabled={pending} onClick={() => fileRef.current?.click()}>
+          <Camera size={20} />
+        </Button>
         <textarea
           aria-label="Message as the customer" rows={1} value={text} maxLength={2000}
           onChange={(e) => setText(e.target.value)}
@@ -144,7 +176,7 @@ function Bubble({ m }) {
     <div className={cn('flex', mine ? 'justify-end' : 'justify-start')}>
       <div className={cn('max-w-[78%] rounded-lg px-2.5 py-1.5 text-[14px] leading-snug text-[#111b21] shadow-sm dark:text-[#e9edef]',
         mine ? 'bg-[#d9fdd3] dark:bg-[#005c4b]' : 'bg-white dark:bg-[#202c33]')}>
-        {m.message_type === 'image' && m.image_url && <img src={m.image_url} alt={m.body || 'Design photo'} className="mb-1 aspect-square w-60 max-w-full rounded-md object-cover" />}
+        {m.message_type === 'image' && (m.image_url || m.media_id) && <img src={m.image_url || apiUrl(`/media/${m.media_id}`)} alt={m.body || 'Design photo'} className="mb-1 aspect-square w-60 max-w-full rounded-md object-cover" />}
         {m.message_type === 'location' && <p className="font-bold">📍 {m.payload?.name || 'Location'}</p>}
         {m.payload?.send_type === 'location_request' ? (
           <>
