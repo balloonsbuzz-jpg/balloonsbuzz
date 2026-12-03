@@ -18,11 +18,13 @@ function parseJson(text) {
  * One image question with a JSON answer.
  * @param {object} cfg ai_agent_config row (model, key, base URL); settings.vision_model overrides the model
  */
-async function askImage(cfg, prompt, buffer, mime = 'image/jpeg', { maxTokens = 24000, timeoutMs = 240_000 } = {}) {
+async function askImage(cfg, prompt, buffer, mime = 'image/jpeg', { maxTokens = 24000, timeoutMs = 240_000, think = true } = {}) {
   const { url, apiKey } = resolveEndpoint(cfg);
   const model = cfg.settings?.vision_model || cfg.model;
   const body = {
     model, temperature: 0.1, max_tokens: maxTokens,
+    // DeepSeek's thinking step takes 40-60 s on a photo and counted worse; without it: under 2 s.
+    ...(!think && cfg.provider === 'deepseek' ? { thinking: { type: 'disabled' } } : {}),
     messages: [{ role: 'user', content: [
       { type: 'text', text: prompt },
       { type: 'image_url', image_url: { url: `data:${mime};base64,${Buffer.from(buffer).toString('base64')}` } },
@@ -52,12 +54,13 @@ Item kinds (use only these keys): ${KIND_LIST}.
 Answer with JSON only:
 {"is_decoration": true|false, "theme": "short theme name or empty", "description": "one short sentence",
  "counts": {"balloon": n, "chrome_balloon": n, ...piece kinds you can see, with your best count}}
-Count balloons approximately (total of plain/pastel/metallic in "balloon", shiny chrome ones in "chrome_balloon").
+Balloons: count one section and scale to the whole decoration (a full arch or frame usually has 150-400). "balloon" is the
+total of plain/pastel/metallic ones, "chrome_balloon" the shiny chrome ones, "foil_balloon" foil shapes, letters and numbers.
 Leave out kinds you cannot see. Do not include transport, labour or consumables.`;
 
 /** What a decoration photo contains. */
 async function readPhoto(cfg, buffer, mime) {
-  const r = await askImage(cfg, PHOTO_PROMPT, buffer, mime);
+  const r = await askImage(cfg, PHOTO_PROMPT, buffer, mime, { maxTokens: 1500, timeoutMs: 60_000, think: false });
   const counts = {};
   for (const [k, v] of Object.entries(r.json.counts || {})) {
     const n = Math.round(Number(v));

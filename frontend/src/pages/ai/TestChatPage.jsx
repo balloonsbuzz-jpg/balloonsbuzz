@@ -85,7 +85,7 @@ export default function TestChatPage() {
       {cfg && cfg.api_key_source === 'none' && <Banner>No API key for {cfg.provider}: add {cfg.env_key_name} to the server .env or save one in AI Agent → Model & API key.</Banner>}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
-        <ChatPane state={state} mode={mode} pending={say.isPending} onSend={(body) => say.mutate(body)} onResume={() => resume.mutate()} />
+        <ChatPane state={state} mode={mode} pending={say.isPending} sending={say.isPending ? say.variables : null} onSend={(body) => say.mutate(body)} onResume={() => resume.mutate()} />
         <Inspector state={state} />
       </div>
     </>
@@ -96,11 +96,11 @@ function Banner({ children }) {
   return <p className="mb-4 flex items-start gap-2 rounded-lg bg-accent/60 px-3 py-2 text-sm text-accent-foreground"><Warning size={18} className="mt-px shrink-0" /> <span>{children}</span></p>;
 }
 
-function ChatPane({ state, mode, pending, onSend, onResume }) {
+function ChatPane({ state, mode, pending, sending, onSend, onResume }) {
   const [text, setText] = useState('');
   const scroller = useRef(null);
   const msgs = state?.messages || [];
-  useLayoutEffect(() => { const el = scroller.current; if (el) el.scrollTop = el.scrollHeight; }, [msgs.length, pending]);
+  useLayoutEffect(() => { const el = scroller.current; if (el) el.scrollTop = el.scrollHeight; }, [msgs.length, pending, sending]);
   const send = () => {
     const t = text.trim();
     if (!t || pending) return;
@@ -137,6 +137,12 @@ function ChatPane({ state, mode, pending, onSend, onResume }) {
           </p>
         )}
         {msgs.map((m) => <Bubble key={m.id} m={m} />)}
+        {/* what the tester just sent, shown at once (the server answers after the AI has replied) */}
+        {sending && (
+          <Bubble m={{ id: 'sending', direction: 'inbound', sender_type: 'customer', created_at: new Date().toISOString(),
+            message_type: sending.image ? 'image' : sending.location ? 'location' : 'text', image_url: sending.image?.data_url,
+            body: sending.text || (sending.location ? sending.location.address : null), payload: sending.location ? { name: sending.location.name } : {} }} />
+        )}
         {pending && <div className="w-16 rounded-lg bg-white px-3 py-2 text-center text-lg leading-none text-muted-foreground shadow-sm dark:bg-[#202c33]">···</div>}
       </div>
 
