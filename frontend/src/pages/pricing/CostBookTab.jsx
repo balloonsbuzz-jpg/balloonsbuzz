@@ -104,7 +104,7 @@ function RateRow({ r, canWrite, onSave }) {
       <td className="pr-2 text-xs text-muted-foreground">{r.unit === 'job' ? 'decoration' : 'piece'}</td>
       <td className="pr-2"><Input type="number" min={0} step="0.01" value={s} disabled={!canWrite} onChange={(e) => setS(e.target.value)} className="h-8 w-24" aria-label={`${r.label} cost`} /></td>
       <td className="pr-2"><Input type="number" min={0} step="0.01" value={c} disabled={!canWrite} onChange={(e) => setC(e.target.value)} className="h-8 w-24" aria-label={`${r.label} customer price`} /></td>
-      <td className="pr-2 text-xs text-muted-foreground">{r.is_manual ? 'set by hand' : `${r.samples} page${r.samples === 1 ? '' : 's'}`}</td>
+      <td className="pr-2 text-xs text-muted-foreground">{r.is_manual ? 'set by hand' : `${r.samples} entr${r.samples === 1 ? 'y' : 'ies'}`}</td>
       <td className="whitespace-nowrap text-right">
         {canWrite && dirty && <Button size="sm" onClick={() => onSave({ store_unit: toNum(s), customer_unit: toNum(c) })}>Save</Button>}
         {canWrite && r.is_manual && !dirty && <Button size="sm" variant="ghost" onClick={() => onSave({ reset: true })} title="Use the value from the notebook pages"><ArrowCounterClockwise size={14} /></Button>}

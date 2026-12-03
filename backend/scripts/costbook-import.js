@@ -112,7 +112,7 @@ async function main() {
   if (!dry) {
     const rates = await costbook.recomputeRates(t.id);
     console.log('\nRate card (per piece, or per job):');
-    for (const r of rates) if (r.customer_unit != null || r.store_unit != null) console.log(`  ${r.label.padEnd(52)} cost ${String(r.store_unit ?? '-').padStart(8)}  customer ${String(r.customer_unit ?? '-').padStart(8)}  (${r.samples} pages)`);
+    for (const r of rates) if (r.customer_unit != null || r.store_unit != null) console.log(`  ${r.label.padEnd(52)} cost ${String(r.store_unit ?? '-').padStart(8)}  customer ${String(r.customer_unit ?? '-').padStart(8)}  (${r.samples} entries)`);
   }
   console.log(`\nRead ${ok}, failed ${failed}. AI tokens: ${usage.input} in, ${usage.output} out.`);
 }
