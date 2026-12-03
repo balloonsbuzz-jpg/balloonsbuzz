@@ -18,7 +18,7 @@ function parseJson(text) {
  * One image question with a JSON answer.
  * @param {object} cfg ai_agent_config row (model, key, base URL); settings.vision_model overrides the model
  */
-async function askImage(cfg, prompt, buffer, mime = 'image/jpeg', { maxTokens = 12000, timeoutMs = 180_000 } = {}) {
+async function askImage(cfg, prompt, buffer, mime = 'image/jpeg', { maxTokens = 24000, timeoutMs = 240_000 } = {}) {
   const { url, apiKey } = resolveEndpoint(cfg);
   const model = cfg.settings?.vision_model || cfg.model;
   const body = {
@@ -84,7 +84,7 @@ bottom for store_total and customer_total. If only one final price is written, p
 
 /** The costing table of a notebook page. */
 async function readSheet(cfg, buffer, mime) {
-  const r = await askImage(cfg, SHEET_PROMPT, buffer, mime, { maxTokens: 20000, timeoutMs: 300_000 });
+  const r = await askImage(cfg, SHEET_PROMPT, buffer, mime, { maxTokens: 40000, timeoutMs: 420_000 });
   const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) || Number(v) < 0 ? null : Math.round(Number(v) * 100) / 100);
   const known = new Set(KINDS.map((k) => k.key));
   const items = (Array.isArray(r.json.items) ? r.json.items : []).slice(0, 80).map((it) => ({

@@ -3,7 +3,8 @@
  * Reads the cost book (zip of Word documents: one decoration photo + one handwritten costing page each)
  * with the AI model, saves every page to the Cost book and recalculates the rate card.
  *
- *   npm run costbook:import -- "D:\Downloads\Balloons_Buzz_61_Decoration_Documents.zip" [--only D001,D038] [--dry]
+ *   npm run costbook:import -- "D:\Downloads\Balloons_Buzz_61_Decoration_Documents.zip" [--only D001,D038] [--missing] [--dry]
+ *   --missing: only pages not saved yet or that could not be read
  *
  * Pages the team has marked "checked" are never overwritten. Safe to run again.
  */
@@ -55,13 +56,19 @@ async function main() {
   const onlyArg = process.argv.indexOf('--only');
   const only = onlyArg > -1 ? new Set(process.argv[onlyArg + 1].split(',').map((s) => s.trim().toUpperCase())) : null;
   const dry = process.argv.includes('--dry');
+  const missingOnly = process.argv.includes('--missing');
 
   const { rows: [t] } = await query(`SELECT id FROM tenants WHERE slug = $1`, [env.DEFAULT_TENANT_SLUG]);
   const { rows: [cfg] } = await query(`SELECT * FROM ai_agent_config WHERE tenant_id = $1`, [t.id]);
+  let done = new Set();
+  if (missingOnly) {
+    const { rows } = await query(`SELECT ref FROM cost_records WHERE tenant_id = $1 AND read_error IS NULL`, [t.id]);
+    done = new Set(rows.map((r) => r.ref));
+  }
   const { zip, entries } = await openZip(file);
   const docs = entries.filter((e) => /\.docx$/i.test(e.fileName))
     .map((e) => ({ e, ref: (path.basename(e.fileName).match(/(D\d{3})/i) || [])[1]?.toUpperCase() }))
-    .filter((d) => d.ref && (!only || only.has(d.ref)))
+    .filter((d) => d.ref && (!only || only.has(d.ref)) && !done.has(d.ref))
     .sort((a, b) => a.ref.localeCompare(b.ref));
   console.log(`${docs.length} documents · model ${cfg.settings?.vision_model || cfg.model}${dry ? ' · dry run' : ''}`);
 
@@ -83,14 +90,24 @@ async function main() {
         console.log(`${d.ref}  FAILED: ${error}`);
       }
       if (!dry) {
-        await costbook.upsertRead(t.id, {
-          ref: d.ref, photo: images?.photo.buffer, photoMime: images?.photo.mime, sheet: images?.sheet.buffer, sheetMime: images?.sheet.mime,
-          read: sheet, features, error,
-        });
+        // The database connection can drop while the AI thinks for minutes: retry the save.
+        for (let attempt = 1; ; attempt += 1) {
+          try {
+            await costbook.upsertRead(t.id, {
+              ref: d.ref, photo: images?.photo.buffer, photoMime: images?.photo.mime, sheet: images?.sheet.buffer, sheetMime: images?.sheet.mime,
+              read: sheet, features, error,
+            });
+            break;
+          } catch (err) {
+            if (attempt >= 4) { console.log(`${d.ref}  NOT SAVED: ${err.message}`); break; }
+            await new Promise((r) => setTimeout(r, 3000 * attempt));
+          }
+        }
       }
     }
   };
-  await Promise.all([worker(), worker(), worker()]);
+  // Even if some pages fail, the rate card reflects every page saved so far.
+  await Promise.allSettled([worker(), worker()]);
   zip.close();
   if (!dry) {
     const rates = await costbook.recomputeRates(t.id);
