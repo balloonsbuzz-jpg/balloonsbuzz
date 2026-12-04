@@ -60,15 +60,17 @@ function shrinkImage(file, max = 1280) {
 export default function TestChatPage() {
   const qc = useQueryClient();
   const { data: cfg } = useAgentConfig();
-  const { data: state } = useQuery({ queryKey: ['sandbox'], queryFn: async () => (await api.get('/agent/sandbox')).data });
+  const { data: state } = useQuery({ queryKey: ['sandbox'], queryFn: async () => (await api.get('/agent/sandbox')).data, refetchOnWindowFocus: true });
   const put = (data) => qc.setQueryData(['sandbox'], data);
   const say = useMutation({
-    mutationFn: async (body) => (await api.post('/agent/sandbox/messages', body)).data,
+    // A photo estimate or a slow model can take longer than the usual 20 s.
+    mutationFn: async (body) => (await api.post('/agent/sandbox/messages', body, { timeout: 90_000 })).data,
     onSuccess: (data) => {
       put(data);
       if (data.result?.outcome === 'error') toast.error(`The AI could not reply: ${data.result.error}`);
     },
-    onError: (e) => toast.error(errorMessage(e)),
+    // The server may still have answered (lost connection, timeout): show the chat as it is now.
+    onError: (e) => { qc.invalidateQueries({ queryKey: ['sandbox'] }); toast.error(errorMessage(e)); },
   });
   const reset = useMutation({ mutationFn: async () => (await api.post('/agent/sandbox/reset')).data, onSuccess: put });
   const resume = useMutation({ mutationFn: async () => (await api.post('/agent/sandbox/resume')).data, onSuccess: put });
