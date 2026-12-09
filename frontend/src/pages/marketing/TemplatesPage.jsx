@@ -9,6 +9,7 @@ import { NativeSelect } from '@/components/ui/native-select';
 import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
+import { TemplatePreview } from './followupPlan';
 
 const STATUS = {
   approved: ['Approved', 'bg-success/15 text-success'], pending: ['Waiting for Meta', 'bg-accent text-accent-foreground'],
@@ -17,7 +18,7 @@ const STATUS = {
 };
 export const PURPOSE_LABEL = {
   booking_confirmation: 'Booking confirmation', advance_reminder: 'Advance reminder', event_reminder: 'Event reminder (day before)',
-  review_request: 'Review request', quote_followup: 'Quote follow-up', enquiry_followup: 'Enquiry follow-up', handover_alert: 'Team alert (chat needs a person)', broadcast: 'Broadcasts / offers',
+  review_request: 'Review request', quote_followup: 'Quote follow-up', enquiry_followup: 'Enquiry follow-up', birthday_drip: 'Birthday drip', handover_alert: 'Team alert (chat needs a person)', broadcast: 'Broadcasts / offers',
 };
 
 export function useTemplates() {
@@ -60,7 +61,7 @@ export default function TemplatesPage() {
             {missing.map((r) => (
               <div key={r.name} className="rounded-xl border border-dashed bg-card p-4">
                 <p className="text-sm font-bold">{PURPOSE_LABEL[r.purpose]} <span className="font-mono text-xs font-normal text-muted-foreground">{r.name}</span></p>
-                <p className="mt-2 rounded-lg bg-[#d9fdd3] px-3 py-2 text-[13px] whitespace-pre-line text-[#111b21] dark:bg-[#005c4b] dark:text-[#e9edef]">{r.body}</p>
+                <TemplatePreview body={r.body} buttons={r.buttons || []} className="mt-2 text-[13px]" />
                 <Button size="sm" className="mt-3" onClick={() => submit.mutate(r.name)} disabled={submit.isPending}><PaperPlaneTilt size={14} /> Submit to Meta</Button>
               </div>
             ))}
