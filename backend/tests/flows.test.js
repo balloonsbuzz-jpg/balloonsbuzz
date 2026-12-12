@@ -102,7 +102,7 @@ describe('flow checks (before a flow can be switched on)', () => {
 
   test('the API: starters, checks on save, switching on, keyword clashes, edit conflicts, permissions', async () => {
     const opts = await owner.get('/api/flows/options');
-    expect(opts.body.starters.map((s) => s.key)).toEqual(['blank', 'welcome_menu']);
+    expect(opts.body.starters.map((s) => s.key)).toEqual(['blank', 'event_enquiry', 'welcome_menu']);
     const menu = await owner.post('/api/flows', { starter: 'welcome_menu' });
     expect(menu.status).toBe(201);
     expect(menu.body.flow.issues.filter((i) => i.severity === 'error')).toEqual([]);
@@ -338,6 +338,40 @@ describe('more steps and triggers', () => {
     expect(await aiJobs(d)).toBe(1);
     expect(await one(`SELECT count(*)::int AS n FROM flow_runs WHERE conversation_id = $1`, [d.conversation_id])).toEqual({ n: 1 });
     await owner.post(`/api/flows/${fm.id}/status`, { status: 'paused' });
+  });
+
+  test('the "Event enquiry" starter: area, venue, birthday or other, boy or girl, 1st birthday, then the AI', async () => {
+    const created = await owner.post('/api/flows', { starter: 'event_enquiry' });
+    expect(created.status).toBe(201);
+    expect(created.body.flow.issues.filter((i) => i.level === 'error')).toEqual([]);
+    const flow = created.body.flow;
+    expect((await owner.post(`/api/flows/${flow.id}/status`, { status: 'active' })).status).toBe(200);
+
+    const c = await customer('Enquiry Esha', 'hi');
+    expect((await sent(c)).at(-1).body).toBe('Hi Enquiry 🎈 Welcome to BalloonsBuzz! What is the location (area) of the event?');
+    await say(c, 'Gachibowli');
+    expect((await sent(c)).at(-1).content.buttons.map((b) => b.title)).toEqual(['Banquet hall', 'Home decor']);
+    await tap(c, 'f:venue:b2', 'Home decor');
+    await tap(c, 'f:occasion:b1', 'Birthday');
+    expect((await sent(c)).at(-1).body).toBe('Is the birthday for a baby boy or a baby girl?');
+    await tap(c, 'f:baby:b2', 'Baby girl');
+    expect((await sent(c)).at(-1).body).toBe('Is it the child\'s 1st birthday?');
+    expect(await aiJobs(c)).toBe(0);   // the AI stays quiet while the questions run
+    await tap(c, 'f:first:b1', 'Yes, 1st birthday');
+    const r = await run(c);
+    expect(r).toMatchObject({ status: 'handed_to_ai' });
+    expect(r.vars).toMatchObject({ area: 'Gachibowli', venue_type: 'Home decor', occasion: 'Birthday', baby: 'Baby girl', first_birthday: 'Yes, 1st birthday' });
+    expect(await aiJobs(c)).toBe(1);   // and replies straight after the last answer
+
+    const o = await customer('Other Ojas', 'hello');
+    await say(o, 'Kondapur');
+    await tap(o, 'f:venue:b1', 'Banquet hall');
+    await tap(o, 'f:occasion:b2', 'Other event');
+    expect((await sent(o)).at(-1).body).toBe('Lovely! Which event is it? (anniversary, baby shower, engagement…)');
+    await say(o, 'Anniversary');
+    expect((await run(o)).vars).toMatchObject({ venue_type: 'Banquet hall', occasion: 'Anniversary' });
+    expect(await aiJobs(o)).toBe(1);
+    await owner.post(`/api/flows/${flow.id}/status`, { status: 'paused' });
   });
 
   test('the test chat runs a draft flow; tapping an option is typed as its title', async () => {

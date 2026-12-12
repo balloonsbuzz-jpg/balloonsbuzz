@@ -265,6 +265,39 @@ const STARTERS = {
     name: 'New flow', trigger_type: 'manual', trigger_config: {},
     graph: { nodes: [{ key: 'start', type: 'start', x: 0, y: 0, config: { next: null } }] },
   },
+  event_enquiry: {
+    name: 'Event enquiry',
+    description: 'A new customer\'s first message: asks the area, banquet hall or home, birthday or other event, baby boy or girl and whether it is the 1st birthday, then the AI continues.',
+    trigger_type: 'first_message', trigger_config: { once_per_contact: true },
+    graph: {
+      nodes: [
+        { key: 'start', type: 'start', x: 0, y: 160, config: { next: 'location' } },
+        { key: 'location', type: 'question', x: 330, y: 160, config: {
+          text: 'Hi {{first_name}} 🎈 Welcome to BalloonsBuzz! What is the location (area) of the event?', save_as: 'area', expect: 'text', next: 'venue',
+        } },
+        { key: 'venue', type: 'buttons', x: 660, y: 140, config: {
+          text: 'Is the decoration at a banquet hall or at home?', save_as: 'venue_type',
+          buttons: [{ id: 'b1', title: 'Banquet hall', next: 'occasion' }, { id: 'b2', title: 'Home decor', next: 'occasion' }],
+        } },
+        { key: 'occasion', type: 'buttons', x: 990, y: 140, config: {
+          text: 'Is it a birthday or another event?', save_as: 'occasion',
+          buttons: [{ id: 'b1', title: 'Birthday', next: 'baby' }, { id: 'b2', title: 'Other event', next: 'other_event' }],
+        } },
+        { key: 'other_event', type: 'question', x: 1320, y: 380, config: {
+          text: 'Lovely! Which event is it? (anniversary, baby shower, engagement…)', save_as: 'occasion', expect: 'text', next: 'ai',
+        } },
+        { key: 'baby', type: 'buttons', x: 1320, y: 60, config: {
+          text: 'Is the birthday for a baby boy or a baby girl?', save_as: 'baby',
+          buttons: [{ id: 'b1', title: 'Baby boy', next: 'first' }, { id: 'b2', title: 'Baby girl', next: 'first' }, { id: 'b3', title: 'Someone older', next: 'ai' }],
+        } },
+        { key: 'first', type: 'buttons', x: 1650, y: 60, config: {
+          text: 'Is it the child\'s 1st birthday?', save_as: 'first_birthday',
+          buttons: [{ id: 'b1', title: 'Yes, 1st birthday', next: 'ai' }, { id: 'b2', title: 'No', next: 'ai' }],
+        } },
+        { key: 'ai', type: 'ai', x: 1980, y: 200, config: { reply_now: true } },
+      ],
+    },
+  },
   welcome_menu: {
     name: 'Welcome menu',
     description: 'Customer types "menu": choose the occasion, share date and area, then the AI continues with designs and prices.',
