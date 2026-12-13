@@ -103,7 +103,7 @@ export default function MessageBubble({ m }) {
     );
   }
   const inbound = m.direction === 'inbound';
-  const who = inbound ? null : m.payload?.flow ? 'Flow' : m.sender_type === 'bot' ? 'Bot' : m.sender_type === 'system' ? 'Auto' : m.sender_name || (m.payload?.via === 'whatsapp_app' ? 'Phone app' : 'Team');
+  const who = inbound ? null : m.payload?.flow ? 'Flow' : m.payload?.via === 'api' ? 'API' : m.sender_type === 'bot' ? 'Bot' : m.sender_type === 'system' ? 'Auto' : m.sender_name || (m.payload?.via === 'whatsapp_app' ? 'Phone app' : 'Team');
   return (
     <div className={cn('flex', inbound ? 'justify-start' : 'justify-end')}>
       <div className={cn('max-w-[78%] rounded-2xl px-3 py-2 text-sm shadow-sm',

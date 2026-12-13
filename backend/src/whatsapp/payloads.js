@@ -90,7 +90,7 @@ function storedShape(type, content) {
 
 /**
  * What the inbox / test chat show of a sent message's stored payload ({ send, flow? }): the type,
- * the reply-button or list-row labels, and whether a flow sent it. What goes to Meta stays internal.
+ * the reply-button or list-row labels, and whether a flow (or the API: via) sent it. What goes to Meta stays internal.
  */
 function shownPayload(p) {
   if (!p?.send) return p;
@@ -103,6 +103,7 @@ function shownPayload(p) {
     ...(options.length ? { options } : {}),
     ...(type === 'list' ? { list_button: content.button } : {}),
     ...(p.flow ? { flow: true } : {}),
+    ...(p.via ? { via: p.via } : {}),
   };
 }
 

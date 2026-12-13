@@ -40,6 +40,9 @@ function createApp(opts = {}) {
     res.set('Cache-Control', 'no-store').status(httpStatus).json(body);
   });
 
+  // Public API for the business's own systems: API-key auth, no cookies (so no CSRF header).
+  // Before the dashboard chain below; its own 404 keeps /api/v1 requests from falling through.
+  app.use('/api/v1', apiLimiter(opts.apiPerMin), drainAfterResponse, require('./routes/public-api.routes'));
   app.use('/api', apiLimiter(opts.apiPerMin), csrfGuard, drainAfterResponse);
   app.use('/api/auth', require('./routes/auth.routes'));
   app.use('/api/agent', requireAuth, require('./routes/agent.routes'));

@@ -13,6 +13,15 @@ const router = express.Router();
 const read = requirePermission('settings:read');
 const write = requirePermission('settings:write');
 
+// API keys for /api/v1 (the key itself is returned once, on create)
+const apiKeys = require('../publicapi/keys.service');
+router.get('/api-keys', write, ah(async (req, res) => res.json({ keys: await apiKeys.list(req.user.tenantId) })));
+router.post('/api-keys', write, ah(async (req, res) => {
+  const { name } = parse(z.object({ name: z.string().trim().min(1).max(60) }).strict(), req.body || {});
+  res.status(201).json(await apiKeys.create(req, name));
+}));
+router.delete('/api-keys/:id', write, ah(async (req, res) => res.json({ key: await apiKeys.revoke(req, parse(z.string().uuid(), req.params.id)) })));
+
 router.get('/whatsapp', read, ah(async (req, res) => {
   res.json({ account: await accounts.getPrimary(req.user.tenantId), webhook: accounts.webhookInfo() });
 }));
