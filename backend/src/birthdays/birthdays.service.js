@@ -201,4 +201,100 @@ async function runAll({ tenantId = null } = {}) {
   return { saved, queued };
 }
 
-module.exports = { getPlan, savePlan, syncFromLeads, list, update, runDrip, runAll, cancelPending, nextBirthday, todayIST, DEFAULT_PLAN };
+// ── import from a spreadsheet (name, phone, date of birth) ─────
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/**
+ * A date of birth as typed in a sheet: 2023-08-15, 15/08/2023, 15-08-23, 15.8.2023, 15 Aug 2023,
+ * Aug 15 2023, 15 August, 15/08 (day first, as in India). @returns {{y:number|null,m:number,d:number}|null}
+ */
+function parseDob(raw) {
+  const s = String(raw ?? '').trim().toLowerCase().replace(/(\d)(st|nd|rd|th)\b/g, '$1').replace(/,/g, ' ');
+  if (!s) return null;
+  let y = null; let m; let d;
+  let r;
+  if ((r = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/))) [y, m, d] = [r[1], r[2], r[3]].map(Number);
+  else if ((r = s.match(/^(\d{1,2})[-/.](\d{1,2})(?:[-/.](\d{2,4}))?$/))) {
+    [d, m] = [Number(r[1]), Number(r[2])];
+    if (r[3]) y = Number(r[3]);
+  } else if ((r = s.match(/^(\d{1,2})[\s-]+([a-z]{3,9})\.?(?:[\s-]+(\d{2,4}))?$/))) {
+    d = Number(r[1]); m = MONTHS.indexOf(r[2].slice(0, 3)) + 1; if (r[3]) y = Number(r[3]);
+  } else if ((r = s.match(/^([a-z]{3,9})\.?\s+(\d{1,2})(?:\s+(\d{2,4}))?$/))) {
+    m = MONTHS.indexOf(r[1].slice(0, 3)) + 1; d = Number(r[2]); if (r[3]) y = Number(r[3]);
+  } else return null;
+  if (y != null && y < 100) y += y > Number(todayIST().slice(2, 4)) ? 1900 : 2000;
+  const max = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1];
+  if (!m || m < 1 || m > 12 || !d || d < 1 || d > max) return null;
+  if (y != null && (y < 1900 || (m === 2 && d === 29 && !leap(y)))) return null;
+  return { y, m, d };
+}
+
+/**
+ * Saves birthdays from a sheet: each row { name, phone, dob }. New customers are added (with a chat on
+ * the main number, so the birthday messages can reach them); birthdays already saved are left alone.
+ * They count as known from last year, so this year's messages go out. With a birth year, the age is known.
+ * @returns {{added:number, existing:number, skipped:{row:number, reason:string}[]}}
+ */
+async function importRows(tenantId, rows, fileName) {
+  // eslint-disable-next-line global-require
+  const { normalizePhone } = require('../lib/phone');
+  // eslint-disable-next-line global-require
+  const { withTx } = require('../db/pool');
+  const today = todayIST();
+  const thisYear = Number(today.slice(0, 4));
+  const skipped = [];
+  const seen = new Set();
+  const good = [];
+  rows.forEach((r, i) => {
+    const row = r.row || i + 2;
+    const phone = normalizePhone(r.phone);
+    const dob = parseDob(r.dob);
+    if (!phone) return skipped.push({ row, reason: `Phone "${r.phone ?? ''}" is not a valid number` });
+    if (!dob) return skipped.push({ row, reason: `Date of birth "${r.dob ?? ''}" isn't a date (use e.g. 15/08/2023)` });
+    if (dob.y != null && `${dob.y}-${String(dob.m).padStart(2, '0')}-${String(dob.d).padStart(2, '0')}` > today) {
+      return skipped.push({ row, reason: 'Date of birth is in the future' });
+    }
+    const k = `${phone}:${dob.m}:${dob.d}`;
+    if (seen.has(k)) return skipped.push({ row, reason: 'Same phone and birthday as an earlier row' });
+    seen.add(k);
+    const name = String(r.name ?? '').trim().slice(0, 100) || null;
+    // Born 2000 or later: counted from the birth year (age 0). Otherwise from last year with the age then.
+    const known = dob.y != null;
+    const fromBirth = known && dob.y >= 2000 && dob.y < thisYear;
+    good.push({
+      phone, name, m: dob.m, d: dob.d,
+      first_year: fromBirth ? dob.y : thisYear - 1,
+      age: fromBirth ? 0 : known && dob.y < thisYear ? Math.min(120, thisYear - 1 - dob.y) : null,
+    });
+  });
+  if (!good.length) return { added: 0, existing: 0, skipped };
+
+  return withTx(async (c) => {
+    const { rows: [acc] } = await c.query(`SELECT id FROM whatsapp_accounts WHERE tenant_id = $1 AND is_primary`, [tenantId]);
+    if (!acc) throw badRequest('Connect your WhatsApp number first (Connect number page), then import.');
+    const firstName = new Map();
+    for (const g of good) if (!firstName.has(g.phone) || (!firstName.get(g.phone) && g.name)) firstName.set(g.phone, g.name);
+    const phones = [...firstName.keys()];
+    const { rows: contacts } = await c.query(
+      `INSERT INTO contacts (tenant_id, phone, name, source)
+       SELECT $1, x.p, x.n, 'import' FROM unnest($2::text[], $3::text[]) AS x(p, n)
+       ON CONFLICT (tenant_id, phone) WHERE deleted_at IS NULL
+       DO UPDATE SET name = COALESCE(contacts.name, EXCLUDED.name), updated_at = now()
+       RETURNING id, phone`, [tenantId, phones, phones.map((p) => firstName.get(p))]);
+    const idOf = new Map(contacts.map((x) => [x.phone, x.id]));
+    await c.query(
+      `INSERT INTO conversations (tenant_id, contact_id, whatsapp_account_id)
+       SELECT $1, unnest($2::uuid[]), $3 ON CONFLICT (tenant_id, contact_id, whatsapp_account_id) DO NOTHING`,
+      [tenantId, contacts.map((x) => x.id), acc.id]);
+    const { rows: added } = await c.query(
+      `INSERT INTO birthdays (tenant_id, contact_id, person_name, birth_month, birth_day, first_year, age_then, event, source, notes)
+       SELECT $1, x.c, x.n, x.m, x.d, x.fy, x.a, 'Birthday', 'manual', $8
+         FROM unnest($2::uuid[], $3::text[], $4::smallint[], $5::smallint[], $6::smallint[], $7::smallint[]) AS x(c, n, m, d, fy, a)
+       ON CONFLICT (tenant_id, contact_id, birth_month, birth_day) DO NOTHING RETURNING id`,
+      [tenantId, good.map((g) => idOf.get(g.phone)), good.map((g) => g.name), good.map((g) => g.m), good.map((g) => g.d),
+        good.map((g) => g.first_year), good.map((g) => g.age), `Imported from ${String(fileName || 'a spreadsheet').slice(0, 120)}`]);
+    return { added: added.length, existing: good.length - added.length, skipped };
+  });
+}
+
+module.exports = { getPlan, savePlan, syncFromLeads, list, update, runDrip, runAll, cancelPending, nextBirthday, todayIST, parseDob, importRows, DEFAULT_PLAN };

@@ -27,6 +27,19 @@ router.put('/plan', requirePermission('automations:write'), ah(async (req, res) 
   res.json({ plan });
 }));
 
+// From a spreadsheet the browser has read: [{ row, name, phone, dob }]
+router.post('/import', requirePermission('leads:write'), ah(async (req, res) => {
+  const cell = z.union([z.string(), z.number()]).nullable().optional().transform((v) => (v == null ? '' : String(v).slice(0, 200)));
+  const b = parse(z.object({
+    file_name: z.string().max(200).optional(),
+    rows: z.array(z.object({ row: z.number().int().min(1).optional(), name: cell, phone: cell, dob: cell }).strict()).min(1).max(5000),
+  }).strict(), req.body);
+  const result = await birthdays.importRows(req.user.tenantId, b.rows, b.file_name);
+  await audit.fromReq(req, { action: 'birthday.import', entityType: 'birthday', entityId: null,
+    after: { file: b.file_name || null, rows: b.rows.length, added: result.added, existing: result.existing, skipped: result.skipped.length } });
+  res.json(result);
+}));
+
 router.patch('/:id', requirePermission('leads:write'), ah(async (req, res) => {
   const id = parse(uuid, req.params.id);
   const b = parse(z.object({

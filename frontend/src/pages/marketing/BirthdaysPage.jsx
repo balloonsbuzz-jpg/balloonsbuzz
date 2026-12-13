@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Cake, ChatCircle, MagnifyingGlass, PencilSimple, Pause, Play } from '@phosphor-icons/react';
+import { Cake, ChatCircle, FileXls, MagnifyingGlass, PencilSimple, Pause, Play } from '@phosphor-icons/react';
 import { PageHeader } from '@/components/layout/AppLayout';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,6 +15,7 @@ import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
 import { useFollowupPlan, StepsEditor } from './followupPlan';
+import ImportBirthdays from './ImportBirthdays';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const TABS = [['upcoming', 'Upcoming'], ['all', 'All'], ['stopped', 'Stopped']];
@@ -25,6 +26,7 @@ export default function BirthdaysPage() {
   const [filter, setFilter] = useState('upcoming');
   const [q, setQ] = useState('');
   const [editing, setEditing] = useState(null);
+  const [importing, setImporting] = useState(false);
   const qc = useQueryClient();
   const { data = [], isLoading } = useQuery({
     queryKey: ['birthdays', filter, q],
@@ -38,7 +40,9 @@ export default function BirthdaysPage() {
   const canWrite = can('leads:write');
   return (
     <>
-      <PageHeader title="Birthdays" description="Every birthday enquiry is saved here automatically: customer, phone, event and date. In the following years the birthday messages remind them before the day and wish them on it." />
+      <PageHeader title="Birthdays" description="Every birthday enquiry is saved here automatically: customer, phone, event and date. In the following years the birthday messages remind them before the day and wish them on it. You can also import a list from Excel."
+        actions={canWrite && <Button variant="outline" onClick={() => setImporting(true)}><FileXls size={16} /> Import from Excel</Button>} />
+      {importing && <ImportBirthdays onClose={() => setImporting(false)} />}
       {can('automations:read') && <PlanCard canWrite={can('automations:write')} />}
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
