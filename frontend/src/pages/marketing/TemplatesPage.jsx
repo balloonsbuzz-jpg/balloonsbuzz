@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
-import { ArrowsClockwise, PaperPlaneTilt, Info } from '@phosphor-icons/react';
+import { ArrowsClockwise, PaperPlaneTilt, Info, Plus, Trash } from '@phosphor-icons/react';
 import { PageHeader } from '@/components/layout/AppLayout';
 import { Button } from '@/components/ui/button';
 import { NativeSelect } from '@/components/ui/native-select';
@@ -10,6 +10,7 @@ import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
 import { TemplatePreview } from './followupPlan';
+import NewTemplateDialog from './NewTemplateDialog';
 
 const STATUS = {
   approved: ['Approved', 'bg-success/15 text-success'], pending: ['Waiting for Meta', 'bg-accent text-accent-foreground'],
@@ -30,6 +31,7 @@ export default function TemplatesPage() {
   const canWrite = can('templates:write');
   const qc = useQueryClient();
   const { data, isLoading } = useTemplates();
+  const [creating, setCreating] = useState(false);
   const sync = useMutation({
     mutationFn: async () => (await api.post('/templates/sync')).data,
     onSuccess: (r) => { qc.setQueryData(['templates'], (d) => ({ ...d, templates: r.templates })); toast.success(`Synced ${r.total} templates from Meta (${r.added} new)`); },
@@ -49,8 +51,14 @@ export default function TemplatesPage() {
       <PageHeader
         title="Templates"
         description="WhatsApp only lets businesses start a conversation (or message after 24 hours of silence) with templates approved by Meta. They power broadcasts, reminders and confirmations."
-        actions={canWrite && <Button variant="outline" onClick={() => sync.mutate()} disabled={sync.isPending}><ArrowsClockwise size={16} className={cn(sync.isPending && 'animate-spin')} /> Sync from Meta</Button>}
+        actions={canWrite && (
+          <>
+            <Button variant="outline" onClick={() => sync.mutate()} disabled={sync.isPending}><ArrowsClockwise size={16} className={cn(sync.isPending && 'animate-spin')} /> Sync from Meta</Button>
+            <Button onClick={() => setCreating(true)} disabled={!data}><Plus size={16} /> New template</Button>
+          </>
+        )}
       />
+      {creating && <NewTemplateDialog variables={data.variables} purposes={data.purposes} numbers={data.numbers || []} onClose={() => setCreating(false)} />}
       {lastSync && <p className="-mt-3 mb-4 text-xs text-muted-foreground">Last synced {formatDistanceToNow(new Date(lastSync), { addSuffix: true })}</p>}
       {isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
 
@@ -89,6 +97,11 @@ function TemplateCard({ t, variables, purposes, canWrite }) {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['templates'] }); toast.success('Template settings saved'); },
     onError: (e) => toast.error(errorMessage(e)),
   });
+  const del = useMutation({
+    mutationFn: async () => (await api.delete(`/templates/${t.id}`)).data,
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['templates'] }); toast.success(r.kept_for_broadcasts ? 'Deleted at Meta; kept here (switched off) because past broadcasts used it' : 'Template deleted'); },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
   const body = (t.components || []).find((c) => c.type === 'BODY')?.text || '';
   const [label, tone] = STATUS[t.status] || [t.status, ''];
   const dirty = (purpose || null) !== (t.purpose || null) || JSON.stringify(map) !== JSON.stringify(t.variable_map || {});
@@ -116,7 +129,14 @@ function TemplateCard({ t, variables, purposes, canWrite }) {
         ))}
         {t.placeholders.some((n) => !map[n]) && <p className="flex items-center gap-1 text-xs text-muted-foreground"><Info size={13} /> Every {'{{n}}'} needs a field before this template can be used.</p>}
       </div>
-      {canWrite && <Button size="sm" className="mt-3" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>Save</Button>}
+      {canWrite && (
+        <div className="mt-3 flex items-center gap-2">
+          <Button size="sm" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>Save</Button>
+          <Button size="sm" variant="ghost" className="ml-auto text-destructive" disabled={del.isPending} onClick={() => window.confirm(
+            `Delete "${t.name}" (${t.language})? It is deleted at Meta too${t.purpose ? ` and stops being used for ${PURPOSE_LABEL[t.purpose] || t.purpose}` : ''}. Meta doesn't allow reusing the same name for a while.`,
+          ) && del.mutate()}><Trash size={14} /> Delete</Button>
+        </div>
+      )}
     </article>
   );
 }

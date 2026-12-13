@@ -71,6 +71,7 @@ module.exports = {
   GraphError,
   get: (path, opts) => request('GET', path, opts),
   post: (path, body, opts) => request('POST', path, { ...opts, body }),
+  del: (path, opts) => request('DELETE', path, opts),
   sendMessage: (phoneNumberId, body, token) => request('POST', `${phoneNumberId}/messages`, { token, body }),
   markRead: (phoneNumberId, waMessageId, token) =>
     request('POST', `${phoneNumberId}/messages`, { token, body: { messaging_product: 'whatsapp', status: 'read', message_id: waMessageId } }),

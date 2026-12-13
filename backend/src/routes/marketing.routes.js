@@ -49,6 +49,34 @@ router.patch('/templates/:id', can('templates:write'), ah(async (req, res) => {
   res.json({ template: t });
 }));
 
+// A template written here, sent to Meta for approval
+router.post('/templates', can('templates:write'), limits.metaCall, ah(async (req, res) => {
+  const text = (max) => z.string().trim().max(max);
+  const b = parse(z.object({
+    name: z.string().trim().toLowerCase().min(1).max(100),
+    category: z.enum(['MARKETING', 'UTILITY']),
+    language: z.string().regex(/^[a-z]{2,3}(_[A-Z]{2})?$/).default('en'),
+    header: text(60).optional().transform((v) => v || undefined),
+    body: text(1024).min(1),
+    footer: text(60).optional().transform((v) => v || undefined),
+    buttons: z.array(text(25).min(1)).max(10).optional(),
+    examples: z.array(text(200)).max(20).default([]),
+    variable_map: z.record(z.string().regex(/^\d+$/), z.string()).optional(),
+    purpose: z.enum(templates.PURPOSES).nullable().optional(),
+    account_id: uuid.optional(),
+  }).strict(), req.body);
+  const t = await require('../templates/custom').create(req.user.tenantId, b, b.account_id || null);
+  await audit.fromReq(req, { action: 'template.create', entityType: 'template', entityId: t.id, after: { name: t.name, category: t.category, language: t.language, status: t.status } });
+  res.status(201).json({ template: t });
+}));
+
+router.delete('/templates/:id', can('templates:write'), limits.metaCall, ah(async (req, res) => {
+  const id = parse(uuid, req.params.id);
+  const r = await require('../templates/custom').remove(req.user.tenantId, id);
+  await audit.fromReq(req, { action: 'template.delete', entityType: 'template', entityId: id, before: { name: r.template.name, language: r.template.language, status: r.template.status } });
+  res.json({ deleted: true, kept_for_broadcasts: r.kept });
+}));
+
 // ── tags ────────────────────────────────────────────────────────
 router.get('/tags', can('contacts:read'), ah(async (req, res) => {
   const { rows } = await query(

@@ -633,6 +633,60 @@ describe('birthdays, drip campaigns and "Not interested"', () => {
     expect((await birthdays.getPlan(tenantId)).enabled).toBe(false);
   });
 
+  test('dates of birth in the usual spreadsheet formats', () => {
+    const p = birthdays.parseDob;
+    expect(p('2023-08-15')).toEqual({ y: 2023, m: 8, d: 15 });
+    expect(p('15/08/2023')).toEqual({ y: 2023, m: 8, d: 15 });
+    expect(p('5-8-23')).toEqual({ y: 2023, m: 8, d: 5 });
+    expect(p('15.08.1990')).toEqual({ y: 1990, m: 8, d: 15 });
+    expect(p('15 Aug 2023')).toEqual({ y: 2023, m: 8, d: 15 });
+    expect(p('15th August')).toEqual({ y: null, m: 8, d: 15 });
+    expect(p('August 15, 2023')).toEqual({ y: 2023, m: 8, d: 15 });
+    expect(p('15/08')).toEqual({ y: null, m: 8, d: 15 });
+    expect(p('29/02/2024')).toEqual({ y: 2024, m: 2, d: 29 });
+    for (const bad of ['', 'soon', '31/02/2023', '29/02/2023', '15/13/2023', '0/1/2020']) expect(p(bad)).toBeNull();
+  });
+
+  test('import from a spreadsheet: new and known customers, a chat to reach them, skipped rows, ages; then the drip picks them up', async () => {
+    const known = await customer('Known Kiran');
+    const thisYear = Number(birthdays.todayIST().slice(0, 4));
+    const soon = istDate(Date.now() + 10 * DAY);   // the 10-days-before reminder is due today
+    const rows = [
+      { row: 2, name: 'Aarav', phone: '98480 22001', dob: `${thisYear - 2}${soon.slice(4)}` },
+      { row: 3, name: 'Kiran', phone: known.phone, dob: '15 Aug 1990' },
+      { row: 4, name: 'Bad Phone', phone: '12345', dob: '1/1/2020' },
+      { row: 5, name: 'Bad Date', phone: '9848022003', dob: 'next week' },
+      { row: 6, name: 'Aarav again', phone: '+91 9848022001', dob: `${thisYear - 2}${soon.slice(4)}` },
+      { row: 7, name: '', phone: 9848022004, dob: '3/4' },
+    ];
+    expect((await agent.post('/api/birthdays/import', { rows })).status).toBe(200);   // agents have leads:write
+    await pool.query(`DELETE FROM birthdays WHERE notes LIKE 'Imported from%'`);
+    const r = await owner.post('/api/birthdays/import', { file_name: 'old-birthdays.xlsx', rows });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ added: 3, existing: 0, skipped: [
+      { row: 4, reason: 'Phone "12345" is not a valid number' },
+      { row: 5, reason: 'Date of birth "next week" isn\'t a date (use e.g. 15/08/2023)' },
+      { row: 6, reason: 'Same phone and birthday as an earlier row' },
+    ] });
+    expect((await owner.post('/api/birthdays/import', { rows: rows.slice(0, 2) })).body).toMatchObject({ added: 0, existing: 2 });
+
+    const aarav = await one(`SELECT ct.name, ct.source, b.person_name, b.first_year, b.age_then, b.notes,
+        (SELECT count(*)::int FROM conversations cv WHERE cv.contact_id = ct.id) AS chats
+        FROM contacts ct JOIN birthdays b ON b.contact_id = ct.id WHERE ct.phone = '919848022001'`);
+    expect(aarav).toEqual({ name: 'Aarav', source: 'import', person_name: 'Aarav', first_year: thisYear - 2, age_then: 0, notes: 'Imported from old-birthdays.xlsx', chats: 1 });
+    expect(await one(`SELECT ct.name, b.first_year, b.age_then FROM contacts ct JOIN birthdays b ON b.contact_id = ct.id WHERE ct.id = $1 AND b.birth_month = 8`, [known.contact_id]))
+      .toEqual({ name: 'Known Kiran', first_year: thisYear - 1, age_then: thisYear - 1 - 1990 });   // a known name is kept
+    expect(await one(`SELECT b.first_year, b.age_then FROM birthdays b JOIN contacts ct ON ct.id = b.contact_id WHERE ct.phone = '919848022004'`))
+      .toEqual({ first_year: thisYear - 1, age_then: null });
+    const list = (await owner.get('/api/birthdays?filter=all&q=Aarav')).body.birthdays;
+    expect(list[0]).toMatchObject({ turning: 2, drip_this_time: true });
+
+    await birthdays.savePlan(tenantId, PLAN);
+    await birthdays.runDrip(tenantId, await birthdays.getPlan(tenantId));
+    expect(await one(`SELECT count(*)::int AS n FROM followups f JOIN contacts ct ON ct.id = f.contact_id WHERE f.kind = 'birthday_drip' AND ct.phone = '919848022001'`)).toEqual({ n: 1 });
+    expect((await owner.post('/api/birthdays/import', { rows: [] })).status).toBe(400);
+  });
+
   test('the drip templates are submitted to Meta with a "Not interested" button', async () => {
     graph.respond(200, { id: 'm10', status: 'PENDING', category: 'MARKETING' });
     const r = await owner.post('/api/templates/recommended/bb_bday_wish', {});
@@ -640,5 +694,74 @@ describe('birthdays, drip campaigns and "Not interested"', () => {
     const body = graph.requests[0].body;
     expect(body.components[1]).toEqual({ type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Thank you' }, { type: 'QUICK_REPLY', text: 'Not interested' }] });
     expect(r.body.template.components[1].type).toBe('BUTTONS');
+  });
+});
+
+describe('templates written in the app, and deleting', () => {
+  const NEW = {
+    name: 'diwali_decor_2026', category: 'MARKETING', language: 'en',
+    header: 'Diwali offer', body: 'Hi {{1}}, get {{2}} off Diwali balloon decor this week.', footer: 'BalloonsBuzz',
+    buttons: ['Show designs', 'Not interested'], examples: ['Kavya', '15%'], variable_map: { 1: 'contact.first_name', 2: 'static' }, purpose: 'broadcast',
+  };
+
+  test('checked before Meta sees it: name, numbered blanks, examples, start/end blanks, buttons, fields', async () => {
+    const bad = async (patch, field) => {
+      const r = await owner.post('/api/templates', { ...NEW, ...patch });
+      expect(r.status).toBe(400);
+      if (field) expect(r.body.details[0].field).toBe(field);
+    };
+    await bad({ name: 'Diwali Offer!' }, 'name');
+    await bad({ body: 'Hi {{1}}, get {{3}} off.' }, 'body');
+    await bad({ body: '{{1}}, get {{2}} off this week.' }, 'body');
+    await bad({ body: 'Hi there, your code is {{1}}', examples: ['X1'], variable_map: {} }, 'body');
+    await bad({ examples: ['Kavya'] }, 'examples');
+    await bad({ buttons: ['Yes', 'yes'] }, 'buttons');
+    await bad({ buttons: ['A label that is far too long for a button'] });
+    await bad({ variable_map: { 1: 'contact.shoe_size' } }, 'variable_map');
+    await bad({ category: 'AUTHENTICATION' });
+    expect((await agent.post('/api/templates', NEW)).status).toBe(403);
+    expect(graph.requests).toHaveLength(0);
+  });
+
+  test('a new template goes to Meta with examples and is saved as pending with its settings', async () => {
+    graph.respond(200, { id: 'tpl-901', status: 'PENDING', category: 'MARKETING' });
+    const r = await owner.post('/api/templates', NEW);
+    expect(r.status).toBe(201);
+    const sent = graph.requests[0];
+    expect(sent.method).toBe('POST');
+    expect(sent.path).toMatch(/\/2233445566\/message_templates$/);
+    expect(sent.body).toEqual({ name: 'diwali_decor_2026', language: 'en', category: 'MARKETING', components: [
+      { type: 'HEADER', format: 'TEXT', text: 'Diwali offer' },
+      { type: 'BODY', text: 'Hi {{1}}, get {{2}} off Diwali balloon decor this week.', example: { body_text: [['Kavya', '15%']] } },
+      { type: 'FOOTER', text: 'BalloonsBuzz' },
+      { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Show designs' }, { type: 'QUICK_REPLY', text: 'Not interested' }] },
+    ] });
+    expect(r.body.template).toMatchObject({ name: 'diwali_decor_2026', status: 'pending', meta_template_id: 'tpl-901', purpose: 'broadcast',
+      variable_map: { 1: 'contact.first_name', 2: 'static' }, placeholders: [1, 2] });
+    expect((await owner.post('/api/templates', NEW)).status).toBe(409);   // same name and language
+    graph.respond(400, { error: { message: 'Content in this language already exists', code: 100 } });
+    const refused = await owner.post('/api/templates', { ...NEW, name: 'other_name' });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toMatch(/^Meta did not accept it: Content in this language already exists/);
+  });
+
+  test('deleting removes it at Meta (this language only) and here; one used by a past broadcast is kept switched off', async () => {
+    const { id } = await one(`SELECT id FROM templates WHERE name = 'diwali_decor_2026'`);
+    graph.respond(200, { success: true });
+    expect((await agent.del(`/api/templates/${id}`)).status).toBe(403);
+    const r = await owner.del(`/api/templates/${id}`);
+    expect(r.body).toEqual({ deleted: true, kept_for_broadcasts: false });
+    const call = graph.requests.find((q) => q.method === 'DELETE');
+    expect(call.url).toMatch(/\/2233445566\/message_templates\?name=diwali_decor_2026&hsm_id=tpl-901$/);
+    expect(await one(`SELECT count(*)::int AS n FROM templates WHERE id = $1`, [id])).toEqual({ n: 0 });
+    expect((await owner.del(`/api/templates/${id}`)).status).toBe(404);
+
+    // the Diwali broadcast template from earlier: kept for the broadcast's history; already gone at Meta is fine
+    const used = await one(`SELECT t.id FROM templates t JOIN broadcasts b ON b.template_id = t.id
+                             WHERE b.status NOT IN ('scheduled','running','paused') LIMIT 1`);
+    graph.respond(400, { error: { message: 'Template does not exist', code: 100 } });
+    const kept = await owner.del(`/api/templates/${used.id}`);
+    expect(kept.body).toEqual({ deleted: true, kept_for_broadcasts: true });
+    expect(await one(`SELECT status, purpose FROM templates WHERE id = $1`, [used.id])).toEqual({ status: 'disabled', purpose: null });
   });
 });
